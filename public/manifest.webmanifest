@@ -1,0 +1,17 @@
+{
+  "name": "The City I Remember",
+  "short_name": "City Archive",
+  "description": "Every memory deserves a place to live. Explore a living isometric 3D city where every building holds a human story.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#101820",
+  "theme_color": "#101820",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

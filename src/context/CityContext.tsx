@@ -1,0 +1,1491 @@
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { DISTRICT_FOOTPRINTS } from '@/config/cityDistricts';
+import {
+  computeBridgeEndpoints,
+  getAllPlotAnchors,
+  type BridgeStyle,
+  type CustomPlot,
+  type PlotBridgeSpec,
+} from '@/config/expansionPlots';
+import { getElementMemoryRecord } from '@/data/elementMemories';
+import { computeCityWeather, type ComputedWeatherState } from '@/config/weatherConfig';
+import { ambientAudio, type MusicTrack } from '@/lib/ambientAudio';
+import { trackCityEvent } from '@/lib/analytics';
+import { detectWebGLSupport } from '@/lib/webglSupport';
+import {
+  getCurrentSessionUser,
+  signOutSession,
+  updateProfileDisplayName,
+} from '@/lib/api/authApi';
+import {
+  cityQueryKeys,
+  useCityBuildingsQuery,
+  useCityLandmarksQuery,
+  useDistrictsQuery,
+  useNotificationsQuery,
+  useSavedMemoryIdsQuery,
+  useToggleSaveMutation,
+} from '@/lib/api/hooks';
+import { fetchConnectedMemories, fetchEchoMemory } from '@/lib/api/phase45Api';
+import type {
+  AppRoute,
+  AuthUser,
+  BuildingType,
+  CityBuilding,
+  CityLandmark,
+  CreateMemoryResult,
+  District,
+  DistrictId,
+  MemoryCategory,
+  MemoryConnectionItem,
+  SearchFilters,
+} from '@/lib/api/types';
+import { isSupabaseConfigured, supabase } from '@/lib/supabase';
+
+export interface CameraFlyRequest {
+  target: [number, number, number];
+  zoom?: number;
+  duration?: number;
+  nonce: number;
+}
+
+export type PendingAuthIntent =
+  | { type: 'create' }
+  | { type: 'save'; memoryId: string }
+  | { type: 'report'; memoryId: string }
+  | { type: 'photo'; memoryId: string };
+
+const PENDING_INTENT_KEY = 'city_pending_auth_intent_v3';
+
+function savePendingIntent(intent: PendingAuthIntent | null) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!intent) window.sessionStorage.removeItem(PENDING_INTENT_KEY);
+    else window.sessionStorage.setItem(PENDING_INTENT_KEY, JSON.stringify(intent));
+  } catch {
+    // Ignore
+  }
+}
+
+function loadPendingIntent(): PendingAuthIntent | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(PENDING_INTENT_KEY);
+    return raw ? (JSON.parse(raw) as PendingAuthIntent) : null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeRoute(pathname: string): AppRoute {
+  if (pathname === '/' || pathname === '') return '/';
+  if (pathname.startsWith('/memory/') && pathname.length > '/memory/'.length) return '/';
+  if (pathname === '/archive') return '/archive';
+  if (pathname === '/my-memories') return '/my-memories';
+  if (pathname === '/admin') return '/admin';
+  if (pathname === '/recap') return '/recap';
+  if (pathname === '/about') return '/about';
+  if (pathname === '/privacy') return '/privacy';
+  if (pathname === '/terms') return '/terms';
+  if (pathname === '/guidelines') return '/guidelines';
+  if (pathname === '/contact') return '/contact';
+  if (pathname === '/support') return '/support';
+  if (pathname === '/500') return '/500';
+  return '/404';
+}
+
+const DEFAULT_SEARCH_FILTERS: SearchFilters = {
+  query: '',
+  category: 'all',
+  districtId: 'all',
+  yearMin: 1950,
+  yearMax: 2026,
+  emotionTag: 'all',
+  buildingType: 'all',
+  collectionId: 'all',
+  sort: 'newest',
+};
+
+function readInitialUrlState() {
+  if (typeof window === 'undefined') {
+    return {
+      route: '/' as AppRoute,
+      memoryId: null as string | null,
+      filters: DEFAULT_SEARCH_FILTERS,
+      recapOverride: null as { year: number; force: boolean } | null,
+      tMin: null as number | null,
+      tMax: null as number | null,
+    };
+  }
+  const url = new URL(window.location.href);
+  const p = url.searchParams;
+  const route = normalizeRoute(url.pathname);
+  const pathMemoryId = url.pathname.startsWith('/memory/')
+    ? decodeURIComponent(url.pathname.slice('/memory/'.length).replace(/\/+$/, ''))
+    : null;
+  const memoryId = pathMemoryId || p.get('memory') || null;
+  const recapYear = p.get('recapYear') ? Number(p.get('recapYear')) : null;
+  const forceRecap = p.get('force') === '1';
+
+  const filters: SearchFilters = {
+    query: p.get('q') ?? '',
+    category: (p.get('category') as MemoryCategory | 'all') || 'all',
+    districtId: (p.get('district') as DistrictId | 'all') || 'all',
+    yearMin: p.get('yMin') ? Number(p.get('yMin')) : 1950,
+    yearMax: p.get('yMax') ? Number(p.get('yMax')) : 2026,
+    emotionTag: p.get('emotion') || 'all',
+    buildingType: (p.get('btype') as BuildingType | 'all') || 'all',
+    collectionId: p.get('col') || 'all',
+    sort: (p.get('sort') as SearchFilters['sort']) || 'newest',
+  };
+
+  const tMin = p.get('tMin') ? Number(p.get('tMin')) : null;
+  const tMax = p.get('tMax') ? Number(p.get('tMax')) : null;
+
+  return {
+    route,
+    memoryId,
+    filters,
+    recapOverride: recapYear || forceRecap ? { year: recapYear ?? 2026, force: forceRecap } : null,
+    tMin,
+    tMax,
+  };
+}
+
+function hasActiveFilterCriteria(f: SearchFilters): boolean {
+  return Boolean(
+    f.query.trim() ||
+      f.category !== 'all' ||
+      f.districtId !== 'all' ||
+      f.yearMin > 1950 ||
+      f.yearMax < 2026 ||
+      f.emotionTag !== 'all' ||
+      f.buildingType !== 'all' ||
+      f.collectionId !== 'all'
+  );
+}
+
+interface CityContextValue {
+  route: AppRoute;
+  navigate: (to: AppRoute) => void;
+  enteredCity: boolean;
+  enterCity: () => void;
+
+  // Auth
+  user: AuthUser | null;
+  isAuthLoading: boolean;
+  authModalOpen: boolean;
+  openAuthModal: (intent?: PendingAuthIntent) => void;
+  closeAuthModal: () => void;
+  completeAuthSignIn: (signedInUser?: AuthUser) => Promise<void>;
+  updateDisplayName: (name: string) => Promise<void>;
+  signOut: () => Promise<void>;
+  unreadNotificationCount: number;
+
+  // Create & Rise
+  createWizardOpen: boolean;
+  openCreateWizard: () => void;
+  closeCreateWizard: () => void;
+  risingBuilding: CityBuilding | null;
+  beginBuildingRise: (created: CreateMemoryResult) => void;
+  skipBuildingRise: () => void;
+  justBuiltMemoryId: string | null;
+  clearJustBuilt: () => void;
+
+  // Data
+  districts: District[];
+  buildings: CityBuilding[];
+  landmarks: CityLandmark[];
+  isLoadingCity: boolean;
+  isCityError: boolean;
+  retryLoadCity: () => void;
+  invalidateCityData: (memoryId?: string) => Promise<void>;
+
+  // Search & Discover
+  searchFilters: SearchFilters;
+  updateSearchFilters: (patch: Partial<SearchFilters>) => void;
+  resetSearchFilters: () => void;
+  hasActiveSearchOrFilter: boolean;
+  matchedMemoryIds: Set<string> | null;
+  discoverOpen: boolean;
+  setDiscoverOpen: (open: boolean) => void;
+  flyToRandomMemory: () => void;
+
+  // Saves & Selection
+  savedIds: string[];
+  toggleSaveForMemory: (memoryId: string) => void;
+  selectedMemoryId: string | null;
+  selectedBuilding: CityBuilding | null;
+  selectBuildingByMemoryId: (
+    memoryId: string | null,
+    options?: { syncUrl?: boolean; echoBanner?: boolean }
+  ) => void;
+
+  // Phase 5A: Constellation, Echoes, Time Travel, Weather
+  constellationLayerOn: boolean;
+  setConstellationLayerOn: (v: boolean) => void;
+  wholeConstellationOn: boolean;
+  setWholeConstellationOn: (v: boolean) => void;
+  connectedMemories: MemoryConnectionItem[];
+
+  echoBannerVisible: boolean;
+  echoBackId: string | null;
+  echoNotice: string | null;
+  triggerEcho: (sourceId: string) => Promise<void>;
+  returnFromEcho: () => void;
+
+  timeTravelLayerOn: boolean;
+  setTimeTravelLayerOn: (v: boolean) => void;
+  dataYearBounds: [number, number];
+  timeTravelRange: [number, number];
+  setTimeTravelRange: (range: [number, number]) => void;
+  timeTravelPlaying: boolean;
+  setTimeTravelPlaying: (playing: boolean) => void;
+
+  weatherLayerOn: boolean;
+  setWeatherLayerOn: (v: boolean) => void;
+  calmMode: boolean;
+  setCalmMode: (v: boolean) => void;
+  autoLowFpsDisabled: boolean;
+  reportLowFpsFallback: () => void;
+  computedWeather: ComputedWeatherState;
+
+  // Phase 5B: Festival & Recap & Tree
+  festivalLightsActive: boolean;
+  setFestivalLightsActive: (v: boolean) => void;
+  recapSeasonActive: boolean;
+  recapInitialYear: number;
+  treeWalking: boolean;
+  setTreeWalking: (v: boolean) => void;
+  treeListModalOpen: boolean;
+  setTreeListModalOpen: (v: boolean) => void;
+
+  // Hover & Camera
+  hoveredBuildingId: string | null;
+  setHoveredBuildingId: (buildingId: string | null) => void;
+  hoveredBuilding: CityBuilding | null;
+  activeDistrictId: DistrictId | null;
+  flyToDistrict: (districtId: DistrictId) => void;
+  flyToConstructionQuarter: () => void;
+  flyToOverview: () => void;
+  cameraFlyRequest: CameraFlyRequest | null;
+
+  listViewOpen: boolean;
+  setListViewOpen: (open: boolean) => void;
+  webglFallbackReason: string | null;
+  activateWebGLFallback: (reason: string) => void;
+
+  soundEnabled: boolean;
+  toggleSound: () => void;
+  musicTracks: MusicTrack[];
+  activeMusicTrackId: string | null;
+  musicVolume: number;
+  musicError: string | null;
+  uploadMusicSongs: (files: FileList | File[]) => Promise<void>;
+  selectMusicTrack: (id: string) => Promise<void>;
+  nextMusicTrack: () => Promise<void>;
+  removeMusicTrack: (id: string) => Promise<void>;
+  setMusicVolume: (volume: number) => void;
+
+  themeMode: 'dark' | 'light';
+  toggleThemeMode: () => void;
+
+  elementLights: Record<string, boolean>;
+  lightSwitchMode: boolean;
+  toggleLightSwitchMode: () => void;
+  toggleElementLight: (elementId: string) => void;
+  setElementLight: (elementId: string, lit: boolean) => void;
+  setAllElementLights: (lit: boolean) => void;
+
+  customPlots: CustomPlot[];
+  customBridges: PlotBridgeSpec[];
+  plotsModalOpen: boolean;
+  setPlotsModalOpen: (open: boolean) => void;
+  createCustomPlot: (input: {
+    siteId?: string;
+    name: string;
+    subtitle?: string;
+    centerX: number;
+    centerZ: number;
+    radius?: number;
+    accentColor: string;
+    lightColor: string;
+    autoBridgeTo?: string;
+    bridgeStyle?: BridgeStyle;
+  }) => CustomPlot;
+  removeCustomPlot: (plotId: string) => void;
+  connectPlotsWithBridge: (
+    fromPlotId: string,
+    toPlotId: string,
+    style?: BridgeStyle
+  ) => PlotBridgeSpec | null;
+  removeCustomBridge: (bridgeId: string) => void;
+  flyToPlot: (plotId: string) => void;
+
+  canvasWrapperRef: React.RefObject<HTMLDivElement | null>;
+  focusCanvas: () => void;
+}
+
+const CityContext = createContext<CityContextValue | null>(null);
+
+export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const queryClient = useQueryClient();
+  const initial = useMemo(() => readInitialUrlState(), []);
+
+  const [route, setRoute] = useState<AppRoute>(() =>
+    initial.recapOverride?.force ? '/recap' : initial.route
+  );
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [isAuthLoading, setIsAuthLoading] = useState(true);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+
+  const [enteredCity, setEnteredCity] = useState<boolean>(
+    () => Boolean(initial.memoryId) || initial.route !== '/' || Boolean(initial.recapOverride?.force)
+  );
+  const [createWizardOpen, setCreateWizardOpen] = useState(false);
+  const [risingBuilding, setRisingBuilding] = useState<CityBuilding | null>(null);
+  const [justBuiltMemoryId, setJustBuiltMemoryId] = useState<string | null>(null);
+
+  const [searchFilters, setSearchFilters] = useState<SearchFilters>(initial.filters);
+  const [discoverOpen, setDiscoverOpen] = useState(false);
+
+  const [selectedMemoryId, setSelectedMemoryId] = useState<string | null>(initial.memoryId);
+  const [hoveredBuildingId, setHoveredBuildingId] = useState<string | null>(null);
+  const [activeDistrictId, setActiveDistrictId] = useState<DistrictId | null>(null);
+  const initialWebgl = useMemo(() => detectWebGLSupport(), []);
+  const [webglFallbackReason, setWebglFallbackReason] = useState<string | null>(() =>
+    initialWebgl.supported ? null : initialWebgl.reason
+  );
+  const [listViewOpen, setListViewOpen] = useState<boolean>(() => !initialWebgl.supported);
+  const musicState = useSyncExternalStore(
+    (cb) => ambientAudio.subscribe(cb),
+    () => ambientAudio.getSnapshot(),
+    () => ambientAudio.getSnapshot()
+  );
+  const soundEnabled = musicState.isPlaying;
+  const [themeMode, setThemeMode] = useState<'dark' | 'light'>(() => {
+    if (typeof window === 'undefined') return 'dark';
+    return window.localStorage.getItem('city_theme_mode') === 'light' ? 'light' : 'dark';
+  });
+  const [cameraFlyRequest, setCameraFlyRequest] = useState<CameraFlyRequest | null>(null);
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof window === 'undefined') return;
+    const isLight = themeMode === 'light';
+    document.documentElement.classList.toggle('theme-light', isLight);
+    document.documentElement.dataset.theme = themeMode;
+    window.localStorage.setItem('city_theme_mode', themeMode);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', isLight ? '#F5EFE2' : '#101820');
+    }
+  }, [themeMode]);
+
+  const toggleThemeMode = useCallback(() => {
+    setThemeMode((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  }, []);
+
+  const [lightSwitchMode, setLightSwitchMode] = useState(false);
+  const [elementLights, setElementLights] = useState<Record<string, boolean>>(() => {
+    if (typeof window === 'undefined' || typeof window.localStorage?.getItem !== 'function') {
+      return {};
+    }
+    try {
+      const raw = window.localStorage.getItem('city_element_lights_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, boolean>;
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {
+      // ignore corrupted light state
+    }
+    return {};
+  });
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && typeof window.localStorage?.setItem === 'function') {
+      window.localStorage.setItem('city_element_lights_v1', JSON.stringify(elementLights));
+    }
+  }, [elementLights]);
+
+  const toggleLightSwitchMode = useCallback(() => {
+    setLightSwitchMode((v) => !v);
+  }, []);
+
+  const toggleElementLight = useCallback(
+    (elementId: string) => {
+      setElementLights((prev) => {
+        const current = prev[elementId];
+        const defaultLit = themeMode === 'dark';
+        const nextVal = current !== undefined ? !current : !defaultLit;
+        return { ...prev, [elementId]: nextVal };
+      });
+    },
+    [themeMode]
+  );
+
+  const setElementLight = useCallback((elementId: string, lit: boolean) => {
+    setElementLights((prev) => (prev[elementId] === lit ? prev : { ...prev, [elementId]: lit }));
+  }, []);
+
+  // Phase 5A Layers
+  const [constellationLayerOn, setConstellationLayerOn] = useState(true);
+  const [wholeConstellationOn, setWholeConstellationOn] = useState(false);
+  const [connectedMemories, setConnectedMemories] = useState<MemoryConnectionItem[]>([]);
+
+  const [echoSessionSeen, setEchoSessionSeen] = useState<string[]>([]);
+  const [echoBannerVisible, setEchoBannerVisible] = useState(false);
+  const [echoBackId, setEchoBackId] = useState<string | null>(null);
+  const [echoNotice, setEchoNotice] = useState<string | null>(null);
+
+  const [timeTravelLayerOn, setTimeTravelLayerOn] = useState<boolean>(
+    () => Boolean(initial.tMin !== null || initial.tMax !== null)
+  );
+  const [timeTravelRange, setTimeTravelRange] = useState<[number, number]>([
+    initial.tMin ?? 1990,
+    initial.tMax ?? 2026,
+  ]);
+  const [timeTravelPlaying, setTimeTravelPlaying] = useState(false);
+
+  const [weatherLayerOn, setWeatherLayerOn] = useState(true);
+  const [calmMode, setCalmMode] = useState(false);
+  const [autoLowFpsDisabled, setAutoLowFpsDisabled] = useState(false);
+
+  // Phase 5B
+  const [festivalLightsActive, setFestivalLightsActive] = useState(false);
+  const [treeWalking, setTreeWalking] = useState(false);
+  const [treeListModalOpen, setTreeListModalOpen] = useState(false);
+
+  // User-created Expansion Plots & Custom Bridges
+  const [plotsModalOpen, setPlotsModalOpen] = useState(false);
+  const [customPlots, setCustomPlots] = useState<CustomPlot[]>(() => {
+    if (typeof window === 'undefined' || typeof window.localStorage?.getItem !== 'function') {
+      return [];
+    }
+    try {
+      const raw = window.localStorage.getItem('city_custom_plots_v1');
+      return raw ? (JSON.parse(raw) as CustomPlot[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [customBridges, setCustomBridges] = useState<PlotBridgeSpec[]>(() => {
+    if (typeof window === 'undefined' || typeof window.localStorage?.getItem !== 'function') {
+      return [];
+    }
+    try {
+      const raw = window.localStorage.getItem('city_custom_bridges_v1');
+      return raw ? (JSON.parse(raw) as PlotBridgeSpec[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && typeof window.localStorage?.setItem === 'function') {
+      window.localStorage.setItem('city_custom_plots_v1', JSON.stringify(customPlots));
+    }
+  }, [customPlots]);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && typeof window.localStorage?.setItem === 'function') {
+      window.localStorage.setItem('city_custom_bridges_v1', JSON.stringify(customBridges));
+    }
+  }, [customBridges]);
+
+  const connectPlotsWithBridge = useCallback(
+    (fromPlotId: string, toPlotId: string, style: BridgeStyle = 'stone'): PlotBridgeSpec | null => {
+      if (!fromPlotId || !toPlotId || fromPlotId === toPlotId) return null;
+      const anchors = getAllPlotAnchors(customPlots);
+      const a = anchors.find((p) => p.id === fromPlotId);
+      const b = anchors.find((p) => p.id === toPlotId);
+      if (!a || !b) return null;
+      const existing = customBridges.find(
+        (br) =>
+          (br.fromPlotId === fromPlotId && br.toPlotId === toPlotId) ||
+          (br.fromPlotId === toPlotId && br.toPlotId === fromPlotId)
+      );
+      if (existing) return existing;
+
+      const endpoints = computeBridgeEndpoints(a, b);
+      const created: PlotBridgeSpec = {
+        id: `bridge-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        fromPlotId,
+        toPlotId,
+        from: endpoints.from,
+        to: endpoints.to,
+        style,
+      };
+      setCustomBridges((prev) => [...prev, created]);
+      return created;
+    },
+    [customPlots, customBridges]
+  );
+
+  const createCustomPlot = useCallback(
+    (input: {
+      siteId?: string;
+      name: string;
+      subtitle?: string;
+      centerX: number;
+      centerZ: number;
+      radius?: number;
+      accentColor: string;
+      lightColor: string;
+      autoBridgeTo?: string;
+      bridgeStyle?: BridgeStyle;
+    }): CustomPlot => {
+      const id = input.siteId || `plot-${Date.now()}`;
+      const plot: CustomPlot = {
+        id,
+        name: input.name.trim() || 'Waterfront Plot',
+        centerX: input.centerX,
+        centerZ: input.centerZ,
+        radius: input.radius ?? 5.6,
+        accentColor: input.accentColor,
+        lightColor: input.lightColor,
+        subtitle: input.subtitle?.trim() || 'New neighborhood island ready for bridges & memories',
+        createdAt: new Date().toISOString(),
+      };
+      setCustomPlots((prev) => [...prev.filter((p) => p.id !== id), plot]);
+
+      if (input.autoBridgeTo && input.autoBridgeTo !== id) {
+        const anchors = getAllPlotAnchors([...customPlots.filter((p) => p.id !== id), plot]);
+        const targetAnchor = anchors.find((a) => a.id === input.autoBridgeTo);
+        if (targetAnchor) {
+          const endpoints = computeBridgeEndpoints(
+            {
+              id: plot.id,
+              name: plot.name,
+              centerX: plot.centerX,
+              centerZ: plot.centerZ,
+              radius: plot.radius,
+            },
+            targetAnchor
+          );
+          setCustomBridges((prev) => [
+            ...prev,
+            {
+              id: `bridge-${Date.now()}-auto`,
+              fromPlotId: plot.id,
+              toPlotId: targetAnchor.id,
+              from: endpoints.from,
+              to: endpoints.to,
+              style: input.bridgeStyle ?? 'stone',
+            },
+          ]);
+        }
+      }
+
+      setCameraFlyRequest({
+        target: [plot.centerX, 0.5, plot.centerZ],
+        zoom: 24,
+        duration: 1.0,
+        nonce: Date.now(),
+      });
+      return plot;
+    },
+    [customPlots]
+  );
+
+  const removeCustomPlot = useCallback((plotId: string) => {
+    setCustomPlots((prev) => prev.filter((p) => p.id !== plotId));
+    setCustomBridges((prev) =>
+      prev.filter((br) => br.fromPlotId !== plotId && br.toPlotId !== plotId)
+    );
+  }, []);
+
+  const removeCustomBridge = useCallback((bridgeId: string) => {
+    setCustomBridges((prev) => prev.filter((br) => br.id !== bridgeId));
+  }, []);
+
+  const flyToPlot = useCallback(
+    (plotId: string) => {
+      const anchor = getAllPlotAnchors(customPlots).find((a) => a.id === plotId);
+      if (!anchor) return;
+      setCameraFlyRequest({
+        target: [anchor.centerX, 0.5, anchor.centerZ],
+        zoom: 25,
+        duration: 0.95,
+        nonce: Date.now(),
+      });
+    },
+    [customPlots]
+  );
+
+  const canvasWrapperRef = useRef<HTMLDivElement | null>(null);
+  const deepLinkedOnceRef = useRef(false);
+  const riseTimerRef = useRef<number | null>(null);
+
+  const districtsQuery = useDistrictsQuery();
+  const buildingsQuery = useCityBuildingsQuery(user?.id ?? null);
+  const landmarksQuery = useCityLandmarksQuery();
+  const savedQuery = useSavedMemoryIdsQuery(user?.id ?? null);
+  const notificationsQuery = useNotificationsQuery(user?.id ?? null);
+  const toggleSaveMutation = useToggleSaveMutation(user?.id ?? null);
+
+  const districts = useMemo(() => districtsQuery.data ?? [], [districtsQuery.data]);
+  const buildings = useMemo(() => buildingsQuery.data ?? [], [buildingsQuery.data]);
+  const landmarks = useMemo(() => landmarksQuery.data ?? [], [landmarksQuery.data]);
+
+  const setAllElementLights = useCallback(
+    (lit: boolean) => {
+      const next: Record<string, boolean> = {};
+      buildings.forEach((b) => {
+        next[b.id] = lit;
+      });
+      next['plaza-store-west'] = lit;
+      next['plaza-store-east'] = lit;
+      for (let i = 0; i < 64; i += 1) {
+        next[`lantern-${i}`] = lit;
+      }
+      setElementLights(next);
+    },
+    [buildings]
+  );
+  const savedIds = useMemo(() => savedQuery.data ?? [], [savedQuery.data]);
+  const unreadNotificationCount = useMemo(
+    () => (notificationsQuery.data ?? []).filter((n) => !n.readAt).length,
+    [notificationsQuery.data]
+  );
+
+  const dataYearBounds = useMemo<[number, number]>(() => {
+    if (buildings.length === 0) return [1990, 2026];
+    let min = Infinity;
+    let max = -Infinity;
+    for (const b of buildings) {
+      if (b.eventYear < min) min = b.eventYear;
+      if (b.eventYear > max) max = b.eventYear;
+    }
+    return [min, max];
+  }, [buildings]);
+
+  useEffect(() => {
+    if (initial.tMin === null && initial.tMax === null) {
+      setTimeTravelRange(dataYearBounds);
+    }
+  }, [dataYearBounds, initial.tMin, initial.tMax]);
+
+  // Recap availability: Dec 1 - Jan 31 or ?recapYear=...&force=1
+  const nowDate = new Date();
+  const monthIdx = nowDate.getMonth(); // 0=Jan, 11=Dec
+  const recapSeasonActive =
+    monthIdx === 11 || monthIdx === 0 || Boolean(initial.recapOverride?.force);
+  const recapInitialYear = initial.recapOverride?.year ?? nowDate.getFullYear();
+
+  const selectedBuilding = useMemo(
+    () => buildings.find((b) => b.memoryId === selectedMemoryId) ?? null,
+    [buildings, selectedMemoryId]
+  );
+
+  const hoveredBuilding = useMemo(
+    () => buildings.find((b) => b.id === hoveredBuildingId) ?? null,
+    [buildings, hoveredBuildingId]
+  );
+
+  const hasActiveSearchOrFilter = useMemo(
+    () => hasActiveFilterCriteria(searchFilters),
+    [searchFilters]
+  );
+
+  // Compute matching building IDs for glowing/dimming city highlights without rebuilding meshes
+  const matchedMemoryIds = useMemo(() => {
+    if (!hasActiveSearchOrFilter) return null;
+    const qTerms = searchFilters.query
+      .trim()
+      .toLowerCase()
+      .split(/\s+/)
+      .filter(Boolean);
+
+    const set = new Set<string>();
+    for (const b of buildings) {
+      if (searchFilters.category !== 'all' && b.category !== searchFilters.category) continue;
+      if (searchFilters.districtId !== 'all' && b.districtId !== searchFilters.districtId) continue;
+      if (b.eventYear < searchFilters.yearMin || b.eventYear > searchFilters.yearMax) continue;
+      if (
+        searchFilters.emotionTag !== 'all' &&
+        !(b.emotionTags ?? []).some(
+          (t) => t.toLowerCase() === searchFilters.emotionTag.toLowerCase()
+        )
+      ) {
+        continue;
+      }
+      if (searchFilters.buildingType !== 'all' && b.buildingType !== searchFilters.buildingType) {
+        continue;
+      }
+      if (qTerms.length > 0) {
+        const hay = `${b.title} ${b.category ?? ''} ${b.eventYear} ${(b.emotionTags ?? []).join(' ')}`.toLowerCase();
+        if (!qTerms.every((t) => hay.includes(t))) continue;
+      }
+      set.add(b.memoryId);
+    }
+    return set;
+  }, [buildings, searchFilters, hasActiveSearchOrFilter]);
+
+  // Compute Memory Weather from active district or time-travel slice or public city
+  const computedWeather = useMemo(() => {
+    const publicPool = buildings.filter(
+      (b) => b.privacy !== 'private' && (b.status ?? 'approved') === 'approved'
+    );
+    const slice = publicPool.filter((b) => {
+      if (activeDistrictId && activeDistrictId !== 'grove' && b.districtId !== activeDistrictId) {
+        return false;
+      }
+      if (
+        timeTravelLayerOn &&
+        (b.eventYear < timeTravelRange[0] || b.eventYear > timeTravelRange[1])
+      ) {
+        return false;
+      }
+      return true;
+    });
+    const tags = (slice.length > 0 ? slice : publicPool).map((b) => b.emotionTags ?? []);
+    return computeCityWeather(tags);
+  }, [buildings, activeDistrictId, timeTravelLayerOn, timeTravelRange]);
+
+  // Sync URL query params for search/filters/memory/timeTravel
+  const syncUrl = useCallback(
+    (
+      nextRoute: AppRoute,
+      nextMemId: string | null,
+      nextFilters: SearchFilters,
+      nextTimeOn: boolean,
+      nextTRange: [number, number]
+    ) => {
+      if (typeof window === 'undefined') return;
+      const url = new URL(window.location.href);
+      url.pathname = nextRoute;
+
+      const setOrDel = (k: string, v: string | null) => {
+        if (v) url.searchParams.set(k, v);
+        else url.searchParams.delete(k);
+      };
+
+      setOrDel('memory', nextMemId);
+      setOrDel('q', nextFilters.query.trim() || null);
+      setOrDel('category', nextFilters.category !== 'all' ? nextFilters.category : null);
+      setOrDel('district', nextFilters.districtId !== 'all' ? nextFilters.districtId : null);
+      setOrDel('yMin', nextFilters.yearMin > 1950 ? String(nextFilters.yearMin) : null);
+      setOrDel('yMax', nextFilters.yearMax < 2026 ? String(nextFilters.yearMax) : null);
+      setOrDel('emotion', nextFilters.emotionTag !== 'all' ? nextFilters.emotionTag : null);
+      setOrDel('btype', nextFilters.buildingType !== 'all' ? nextFilters.buildingType : null);
+      setOrDel('col', nextFilters.collectionId !== 'all' ? nextFilters.collectionId : null);
+
+      setOrDel('tMin', nextTimeOn ? String(nextTRange[0]) : null);
+      setOrDel('tMax', nextTimeOn ? String(nextTRange[1]) : null);
+
+      if (url.toString() !== window.location.href) {
+        window.history.pushState({ route: nextRoute, memoryId: nextMemId }, '', url.toString());
+      }
+    },
+    []
+  );
+
+  // Update document title, description, canonical URL & OpenGraph tags safely (never leak anonymous author)
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const setMeta = (attr: 'name' | 'property', key: string, content: string) => {
+      let el = document.head.querySelector<HTMLMetaElement>(`meta[${attr}="${key}"]`);
+      if (!el) {
+        el = document.createElement('meta');
+        el.setAttribute(attr, key);
+        document.head.appendChild(el);
+      }
+      el.setAttribute('content', content);
+    };
+
+    const routeMeta: Record<AppRoute, { title: string; desc: string }> = {
+      '/': {
+        title: 'The City I Remember — Every memory deserves a place to live.',
+        desc: "Explore a living isometric 3D city where every building holds a real person's memory across six night-lit districts.",
+      },
+      '/archive': {
+        title: 'Memory Archive — The City I Remember',
+        desc: 'Read public stories across curated collections, categories, and eras in our calm living archive.',
+      },
+      '/my-memories': {
+        title: 'Your Corner of the City — The City I Remember',
+        desc: 'Manage your memories, unfinished buildings, drafts, saved stories, and Memory Tree.',
+      },
+      '/admin': {
+        title: 'Caretaker Studio — The City I Remember',
+        desc: 'Moderation and community stewardship studio.',
+      },
+      '/recap': {
+        title: 'Annual City Transformation — The City I Remember',
+        desc: 'Yearly Festival of Lights and aggregate community reflection.',
+      },
+      '/about': {
+        title: 'About The City I Remember — Every memory deserves a place to live.',
+        desc: 'Philosophy, districts, privacy principles, and how human memories become places in the city.',
+      },
+      '/privacy': {
+        title: 'Privacy Policy — The City I Remember',
+        desc: 'How we protect your stories, privacy settings, anonymous authorship, and personal data.',
+      },
+      '/terms': {
+        title: 'Terms of Use — The City I Remember',
+        desc: 'Plain-language terms covering memory ownership, respectful sharing, and moderation.',
+      },
+      '/guidelines': {
+        title: 'Community Guidelines — The City I Remember',
+        desc: 'How to share kindly and protect real people inside living stories.',
+      },
+      '/contact': {
+        title: 'Contact & Content Removal — The City I Remember',
+        desc: 'Reach archive stewards or request removal of a memory.',
+      },
+      '/support': {
+        title: 'Quiet Support Resources — The City I Remember',
+        desc: 'Support lines and grounding help if a memory feels heavy.',
+      },
+      '/404': {
+        title: 'Page Not Found — The City I Remember',
+        desc: 'This street is not built yet.',
+      },
+      '/500': {
+        title: 'Restoring the Harbor — The City I Remember',
+        desc: 'Temporary interruption in The City I Remember.',
+      },
+    };
+
+    let pageTitle = routeMeta[route].title;
+    let pageDesc = routeMeta[route].desc;
+    let canonicalPath: string = route;
+    let ogImage = `${window.location.origin}/api/og?title=${encodeURIComponent('The City I Remember')}&subtitle=${encodeURIComponent('Every memory deserves a place to live.')}`;
+
+    if (selectedBuilding && selectedBuilding.privacy !== 'private') {
+      pageTitle = `${selectedBuilding.title} (${selectedBuilding.eventYear}) — The City I Remember`;
+      pageDesc = `A memory resting in ${selectedBuilding.districtId.replace(/-/g, ' ')} from ${selectedBuilding.eventYear}.`;
+      canonicalPath = `/memory/${encodeURIComponent(selectedBuilding.memoryId)}`;
+      ogImage = `${window.location.origin}/api/og?title=${encodeURIComponent(selectedBuilding.title)}&year=${selectedBuilding.eventYear}&district=${encodeURIComponent(selectedBuilding.districtId)}`;
+    }
+
+    document.title = pageTitle;
+    setMeta('name', 'description', pageDesc);
+    setMeta('property', 'og:title', pageTitle);
+    setMeta('property', 'og:description', pageDesc);
+    setMeta('property', 'og:image', ogImage);
+
+    let canonical = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (!canonical) {
+      canonical = document.createElement('link');
+      canonical.rel = 'canonical';
+      document.head.appendChild(canonical);
+    }
+    canonical.href = `${window.location.origin}${canonicalPath}`;
+  }, [route, selectedBuilding]);
+
+  const navigate = useCallback(
+    (to: AppRoute) => {
+      setRoute(to);
+      setDiscoverOpen(false);
+      if (!webglFallbackReason) {
+        setListViewOpen(false);
+      }
+      syncUrl(to, selectedMemoryId, searchFilters, timeTravelLayerOn, timeTravelRange);
+      trackCityEvent('page_view', { route: to });
+    },
+    [selectedMemoryId, searchFilters, timeTravelLayerOn, timeTravelRange, syncUrl, webglFallbackReason]
+  );
+
+  const focusCanvas = useCallback(() => {
+    canvasWrapperRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  const flyToOverview = useCallback(() => {
+    setActiveDistrictId(null);
+    setCameraFlyRequest({
+      target: [0, 0, 2],
+      zoom: 17.5,
+      duration: 0.9,
+      nonce: Date.now() + Math.random(),
+    });
+  }, []);
+
+  const flyToConstructionQuarter = useCallback(() => {
+    setRoute('/');
+    setActiveDistrictId('dream-district');
+    setCameraFlyRequest({
+      target: [26, 0, 20],
+      zoom: 28,
+      duration: 0.9,
+      nonce: Date.now() + Math.random(),
+    });
+  }, []);
+
+  const flyToDistrict = useCallback(
+    (districtId: DistrictId) => {
+      const fp = DISTRICT_FOOTPRINTS[districtId];
+      if (!fp) return;
+      setRoute('/');
+      setActiveDistrictId(districtId);
+      setCameraFlyRequest({
+        target: [fp.centerX, 0, fp.centerZ],
+        zoom: districtId === 'grove' ? 32 : 27,
+        duration: 0.9,
+        nonce: Date.now() + Math.random(),
+      });
+    },
+    []
+  );
+
+  const selectBuildingByMemoryId = useCallback(
+    (
+      memoryId: string | null,
+      options?: { syncUrl?: boolean; echoBanner?: boolean }
+    ) => {
+      const shouldSync = options?.syncUrl ?? true;
+
+      if (!memoryId) {
+        const previousDistrict = selectedBuilding?.districtId ?? activeDistrictId;
+        setSelectedMemoryId(null);
+        setJustBuiltMemoryId(null);
+        setEchoBannerVisible(false);
+        setEchoNotice(null);
+        setConnectedMemories([]);
+        if (shouldSync) {
+          syncUrl(route, null, searchFilters, timeTravelLayerOn, timeTravelRange);
+        }
+        if (previousDistrict) {
+          const fp = DISTRICT_FOOTPRINTS[previousDistrict];
+          setCameraFlyRequest({
+            target: [fp.centerX, 0, fp.centerZ],
+            zoom: 24,
+            duration: 0.85,
+            nonce: Date.now() + Math.random(),
+          });
+        } else {
+          flyToOverview();
+        }
+        return;
+      }
+
+      setSelectedMemoryId(memoryId);
+      trackCityEvent('opened_memory', {
+        districtId: buildings.find((b) => b.memoryId === memoryId)?.districtId ?? 'unknown',
+      });
+      if (!options?.echoBanner) {
+        setEchoBannerVisible(false);
+        setEchoNotice(null);
+      }
+      if (shouldSync) {
+        syncUrl(route, memoryId, searchFilters, timeTravelLayerOn, timeTravelRange);
+      }
+
+      const targetBuilding = buildings.find((b) => b.memoryId === memoryId);
+      if (targetBuilding) {
+        setActiveDistrictId(targetBuilding.districtId);
+        setCameraFlyRequest({
+          target: [targetBuilding.posX, 0.7, targetBuilding.posZ],
+          zoom: 35,
+          duration: 0.9,
+          nonce: Date.now() + Math.random(),
+        });
+      } else {
+        const elemRec = getElementMemoryRecord(memoryId);
+        if (elemRec) {
+          setActiveDistrictId(elemRec.districtId);
+          setCameraFlyRequest({
+            target: [elemRec.posX, 0.7, elemRec.posZ],
+            zoom: 34,
+            duration: 0.9,
+            nonce: Date.now() + Math.random(),
+          });
+        }
+      }
+
+      if (constellationLayerOn) {
+        fetchConnectedMemories(memoryId, buildings).then(setConnectedMemories);
+      }
+    },
+    [
+      buildings,
+      selectedBuilding?.districtId,
+      activeDistrictId,
+      flyToOverview,
+      route,
+      searchFilters,
+      timeTravelLayerOn,
+      timeTravelRange,
+      syncUrl,
+      constellationLayerOn,
+    ]
+  );
+
+  // Refresh connected stories when layer toggles while memory is open
+  useEffect(() => {
+    if (!selectedMemoryId || !constellationLayerOn) {
+      setConnectedMemories([]);
+      return;
+    }
+    fetchConnectedMemories(selectedMemoryId, buildings).then(setConnectedMemories);
+  }, [selectedMemoryId, constellationLayerOn, buildings]);
+
+  const updateSearchFilters = useCallback(
+    (patch: Partial<SearchFilters>) => {
+      setSearchFilters((prev) => {
+        const next = { ...prev, ...patch };
+        syncUrl(route, selectedMemoryId, next, timeTravelLayerOn, timeTravelRange);
+        return next;
+      });
+    },
+    [route, selectedMemoryId, timeTravelLayerOn, timeTravelRange, syncUrl]
+  );
+
+  const resetSearchFilters = useCallback(() => {
+    setSearchFilters(DEFAULT_SEARCH_FILTERS);
+    syncUrl(route, selectedMemoryId, DEFAULT_SEARCH_FILTERS, timeTravelLayerOn, timeTravelRange);
+  }, [route, selectedMemoryId, timeTravelLayerOn, timeTravelRange, syncUrl]);
+
+  const flyToRandomMemory = useCallback(() => {
+    const publicApproved = buildings.filter(
+      (b) => b.privacy !== 'private' && (b.status ?? 'approved') === 'approved'
+    );
+    if (publicApproved.length === 0) return;
+    const pool = publicApproved.filter((b) => b.memoryId !== selectedMemoryId);
+    const chosen = (pool.length > 0 ? pool : publicApproved)[
+      Math.floor(Math.random() * (pool.length > 0 ? pool.length : publicApproved.length))
+    ];
+    setRoute('/');
+    setDiscoverOpen(false);
+    selectBuildingByMemoryId(chosen.memoryId);
+  }, [buildings, selectedMemoryId, selectBuildingByMemoryId]);
+
+  const triggerEcho = useCallback(
+    async (sourceId: string) => {
+      setEchoNotice(null);
+      try {
+        const echo = await fetchEchoMemory(sourceId, echoSessionSeen, buildings);
+        if (!echo) {
+          setEchoNotice("No echo yet. Your story might become someone's first.");
+          return;
+        }
+        setEchoSessionSeen((prev) => [...prev, sourceId, echo.memoryId]);
+        setEchoBackId((prev) => prev ?? sourceId);
+        setEchoBannerVisible(true);
+        selectBuildingByMemoryId(echo.memoryId, { echoBanner: true });
+      } catch (err) {
+        setEchoNotice(err instanceof Error ? err.message : 'Take a quiet breath between echoes.');
+      }
+    },
+    [echoSessionSeen, buildings, selectBuildingByMemoryId]
+  );
+
+  const returnFromEcho = useCallback(() => {
+    if (!echoBackId) return;
+    const target = echoBackId;
+    setEchoBackId(null);
+    setEchoBannerVisible(false);
+    selectBuildingByMemoryId(target);
+  }, [echoBackId, selectBuildingByMemoryId]);
+
+  const toggleSaveMutateRef = useRef(toggleSaveMutation.mutate);
+  toggleSaveMutateRef.current = toggleSaveMutation.mutate;
+
+  const resumePendingIntent = useCallback((activeUser: AuthUser) => {
+    const intent = loadPendingIntent();
+    if (!intent) return;
+    savePendingIntent(null);
+    if (intent.type === 'create') {
+      setEnteredCity(true);
+      setSelectedMemoryId(null);
+      setCreateWizardOpen(true);
+    } else if (intent.type === 'save') {
+      setEnteredCity(true);
+      setSelectedMemoryId(intent.memoryId);
+      toggleSaveMutateRef.current({ memoryId: intent.memoryId, currentlySaved: false });
+    } else if (intent.type === 'report' || intent.type === 'photo') {
+      setEnteredCity(true);
+      setSelectedMemoryId(intent.memoryId);
+    }
+    void activeUser;
+  }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
+      try {
+        const sessionUser = await getCurrentSessionUser();
+        if (mounted) {
+          setUser(sessionUser);
+          if (sessionUser) resumePendingIntent(sessionUser);
+        }
+      } finally {
+        if (mounted) setIsAuthLoading(false);
+      }
+    })();
+
+    if (isSupabaseConfigured && supabase) {
+      const { data: sub } = supabase.auth.onAuthStateChange(async (_event, session) => {
+        if (!mounted) return;
+        if (session?.user) {
+          const freshUser = await getCurrentSessionUser();
+          if (mounted) {
+            setUser(freshUser);
+            if (freshUser && !freshUser.needsDisplayNamePrompt) {
+              setAuthModalOpen(false);
+              resumePendingIntent(freshUser);
+            }
+          }
+        } else {
+          setUser(null);
+        }
+      });
+      return () => {
+        mounted = false;
+        sub.subscription.unsubscribe();
+      };
+    }
+
+    return () => {
+      mounted = false;
+    };
+  }, [resumePendingIntent]);
+
+  const openAuthModal = useCallback((intent?: PendingAuthIntent) => {
+    if (intent) savePendingIntent(intent);
+    setAuthModalOpen(true);
+  }, []);
+
+  const closeAuthModal = useCallback(() => {
+    setAuthModalOpen(false);
+  }, []);
+
+  const completeAuthSignIn = useCallback(
+    async (signedInUser?: AuthUser) => {
+      const activeUser = signedInUser ?? (await getCurrentSessionUser());
+      setUser(activeUser);
+      await queryClient.invalidateQueries({ queryKey: ['city'] });
+      if (activeUser && !activeUser.needsDisplayNamePrompt) {
+        setAuthModalOpen(false);
+        resumePendingIntent(activeUser);
+      }
+    },
+    [queryClient, resumePendingIntent]
+  );
+
+  const updateDisplayName = useCallback(
+    async (name: string) => {
+      if (!user) return;
+      const updated = await updateProfileDisplayName(user.id, name);
+      if (updated) {
+        setUser(updated);
+        setAuthModalOpen(false);
+        resumePendingIntent(updated);
+      }
+    },
+    [user, resumePendingIntent]
+  );
+
+  const signOut = useCallback(async () => {
+    await signOutSession();
+    setUser(null);
+    setCreateWizardOpen(false);
+    savePendingIntent(null);
+    await queryClient.invalidateQueries({ queryKey: ['city'] });
+  }, [queryClient]);
+
+  const openCreateWizard = useCallback(() => {
+    if (!user) {
+      openAuthModal({ type: 'create' });
+      return;
+    }
+    setSelectedMemoryId(null);
+    if (!webglFallbackReason) {
+      setListViewOpen(false);
+    }
+    setDiscoverOpen(false);
+    setRoute('/');
+    setCreateWizardOpen(true);
+  }, [user, openAuthModal, webglFallbackReason]);
+
+  const closeCreateWizard = useCallback(() => {
+    setCreateWizardOpen(false);
+    focusCanvas();
+  }, [focusCanvas]);
+
+  const invalidateCityData = useCallback(
+    async (memoryId?: string) => {
+      await queryClient.invalidateQueries({ queryKey: ['city'] });
+      if (memoryId) {
+        await queryClient.invalidateQueries({
+          queryKey: cityQueryKeys.memory(memoryId, user?.id ?? null),
+        });
+      }
+    },
+    [queryClient, user?.id]
+  );
+
+  const finishRiseSequence = useCallback(
+    (building: CityBuilding) => {
+      if (riseTimerRef.current !== null) {
+        window.clearTimeout(riseTimerRef.current);
+        riseTimerRef.current = null;
+      }
+      setRisingBuilding(null);
+      setJustBuiltMemoryId(building.memoryId);
+      setSelectedMemoryId(building.memoryId);
+      syncUrl('/', building.memoryId, searchFilters, timeTravelLayerOn, timeTravelRange);
+    },
+    [searchFilters, timeTravelLayerOn, timeTravelRange, syncUrl]
+  );
+
+  const beginBuildingRise = useCallback(
+    (created: CreateMemoryResult) => {
+      const prefersReduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      setCreateWizardOpen(false);
+      setEnteredCity(true);
+      setRoute('/');
+      setActiveDistrictId(created.building.districtId);
+
+      queryClient.setQueryData<CityBuilding[]>(
+        cityQueryKeys.buildings(user?.id ?? null),
+        (prev) => {
+          const base = prev ?? [];
+          if (base.some((b) => b.id === created.building.id)) return base;
+          return [...base, created.building];
+        }
+      );
+      queryClient.setQueryData(
+        cityQueryKeys.memory(created.memory.id, user?.id ?? null),
+        created.memory
+      );
+
+      setRisingBuilding(created.building);
+      setCameraFlyRequest({
+        target: [created.building.posX, 0.7, created.building.posZ],
+        zoom: 35,
+        duration: prefersReduced ? 0.25 : 1.15,
+        nonce: Date.now() + Math.random(),
+      });
+
+      const sequenceMs = prefersReduced ? 700 : 4300;
+      if (riseTimerRef.current !== null) window.clearTimeout(riseTimerRef.current);
+      riseTimerRef.current = window.setTimeout(() => {
+        finishRiseSequence(created.building);
+      }, sequenceMs);
+    },
+    [queryClient, user?.id, finishRiseSequence]
+  );
+
+  const skipBuildingRise = useCallback(() => {
+    if (risingBuilding) finishRiseSequence(risingBuilding);
+  }, [risingBuilding, finishRiseSequence]);
+
+  const clearJustBuilt = useCallback(() => setJustBuiltMemoryId(null), []);
+
+  const toggleSaveForMemory = useCallback(
+    (memoryId: string) => {
+      if (!user) {
+        openAuthModal({ type: 'save', memoryId });
+        return;
+      }
+      const currentlySaved = savedIds.includes(memoryId);
+      toggleSaveMutation.mutate({ memoryId, currentlySaved });
+    },
+    [user, openAuthModal, savedIds, toggleSaveMutation]
+  );
+
+  useEffect(() => {
+    if (deepLinkedOnceRef.current || !selectedMemoryId || buildings.length === 0) return;
+    const match = buildings.find((b) => b.memoryId === selectedMemoryId);
+    if (match) {
+      deepLinkedOnceRef.current = true;
+      setEnteredCity(true);
+      setActiveDistrictId(match.districtId);
+      setCameraFlyRequest({
+        target: [match.posX, 0.7, match.posZ],
+        zoom: 35,
+        duration: 0.9,
+        nonce: Date.now() + Math.random(),
+      });
+    }
+  }, [selectedMemoryId, buildings]);
+
+  // Browser back/forward sync
+  useEffect(() => {
+    const onPopState = () => {
+      const next = readInitialUrlState();
+      setRoute(next.route);
+      setSearchFilters(next.filters);
+      selectBuildingByMemoryId(next.memoryId, { syncUrl: false });
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [selectBuildingByMemoryId]);
+
+  useEffect(() => {
+    void ambientAudio.init();
+    return () => {
+      if (riseTimerRef.current !== null) window.clearTimeout(riseTimerRef.current);
+      ambientAudio.stop();
+    };
+  }, []);
+
+  const activateWebGLFallback = useCallback((reason: string) => {
+    setWebglFallbackReason((prev) => prev ?? reason);
+    setListViewOpen(true);
+    trackCityEvent('fallback_list_view');
+  }, []);
+
+  const enterCity = useCallback(() => {
+    setEnteredCity(true);
+    flyToOverview();
+    trackCityEvent('entered_city');
+  }, [flyToOverview]);
+
+  const toggleSound = useCallback(() => {
+    ambientAudio.toggle();
+  }, []);
+  const uploadMusicSongs = useCallback((files: FileList | File[]) => ambientAudio.uploadSongs(files), []);
+  const selectMusicTrack = useCallback((id: string) => ambientAudio.selectTrack(id, true), []);
+  const nextMusicTrack = useCallback(() => ambientAudio.nextTrack(), []);
+  const removeMusicTrack = useCallback((id: string) => ambientAudio.removeTrack(id), []);
+  const setMusicVolume = useCallback((volume: number) => ambientAudio.setVolume(volume), []);
+  const reportLowFpsFallback = useCallback(() => setAutoLowFpsDisabled(true), []);
+
+  const retryLoadCity = useCallback(() => {
+    districtsQuery.refetch();
+    buildingsQuery.refetch();
+  }, [districtsQuery, buildingsQuery]);
+
+  const value: CityContextValue = {
+    route,
+    navigate,
+    enteredCity,
+    enterCity,
+    user,
+    isAuthLoading,
+    authModalOpen,
+    openAuthModal,
+    closeAuthModal,
+    completeAuthSignIn,
+    updateDisplayName,
+    signOut,
+    unreadNotificationCount,
+    createWizardOpen,
+    openCreateWizard,
+    closeCreateWizard,
+    risingBuilding,
+    beginBuildingRise,
+    skipBuildingRise,
+    justBuiltMemoryId,
+    clearJustBuilt,
+    districts,
+    buildings,
+    landmarks,
+    isLoadingCity: districtsQuery.isPending || buildingsQuery.isPending,
+    isCityError: districtsQuery.isError || buildingsQuery.isError,
+    retryLoadCity,
+    invalidateCityData,
+    searchFilters,
+    updateSearchFilters,
+    resetSearchFilters,
+    hasActiveSearchOrFilter,
+    matchedMemoryIds,
+    discoverOpen,
+    setDiscoverOpen,
+    flyToRandomMemory,
+    savedIds,
+    toggleSaveForMemory,
+    selectedMemoryId,
+    selectedBuilding,
+    selectBuildingByMemoryId,
+    constellationLayerOn,
+    setConstellationLayerOn,
+    wholeConstellationOn,
+    setWholeConstellationOn,
+    connectedMemories,
+    echoBannerVisible,
+    echoBackId,
+    echoNotice,
+    triggerEcho,
+    returnFromEcho,
+    timeTravelLayerOn,
+    setTimeTravelLayerOn,
+    dataYearBounds,
+    timeTravelRange,
+    setTimeTravelRange,
+    timeTravelPlaying,
+    setTimeTravelPlaying,
+    weatherLayerOn,
+    setWeatherLayerOn,
+    calmMode,
+    setCalmMode,
+    autoLowFpsDisabled,
+    reportLowFpsFallback,
+    computedWeather,
+    festivalLightsActive,
+    setFestivalLightsActive,
+    recapSeasonActive,
+    recapInitialYear,
+    treeWalking,
+    setTreeWalking,
+    treeListModalOpen,
+    setTreeListModalOpen,
+    hoveredBuildingId,
+    setHoveredBuildingId,
+    hoveredBuilding,
+    activeDistrictId,
+    flyToDistrict,
+    flyToConstructionQuarter,
+    flyToOverview,
+    cameraFlyRequest,
+    listViewOpen,
+    setListViewOpen,
+    webglFallbackReason,
+    activateWebGLFallback,
+    soundEnabled,
+    toggleSound,
+    musicTracks: musicState.tracks,
+    activeMusicTrackId: musicState.activeTrackId,
+    musicVolume: musicState.volume,
+    musicError: musicState.error,
+    uploadMusicSongs,
+    selectMusicTrack,
+    nextMusicTrack,
+    removeMusicTrack,
+    setMusicVolume,
+    themeMode,
+    toggleThemeMode,
+    elementLights,
+    lightSwitchMode,
+    toggleLightSwitchMode,
+    toggleElementLight,
+    setElementLight,
+    setAllElementLights,
+    customPlots,
+    customBridges,
+    plotsModalOpen,
+    setPlotsModalOpen,
+    createCustomPlot,
+    removeCustomPlot,
+    connectPlotsWithBridge,
+    removeCustomBridge,
+    flyToPlot,
+    canvasWrapperRef,
+    focusCanvas,
+  };
+
+  return <CityContext.Provider value={value}>{children}</CityContext.Provider>;
+};
+
+export function useCity(): CityContextValue {
+  const ctx = useContext(CityContext);
+  if (!ctx) throw new Error('useCity must be used within CityProvider');
+  return ctx;
+}

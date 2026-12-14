@@ -1,0 +1,15 @@
+User-agent: *
+Allow: /
+Allow: /archive
+Allow: /about
+Allow: /memory/
+Allow: /privacy
+Allow: /terms
+Allow: /guidelines
+Allow: /contact
+Allow: /support
+Disallow: /admin
+Disallow: /my-memories
+Disallow: /api/
+
+Sitemap: /sitemap.xml

@@ -1,5 +1,10 @@
 import { DEFAULT_DISTRICTS } from '@/config/cityDistricts';
-import type { CustomPlot, PlotBridgeSpec } from '@/config/expansionPlots';
+import type {
+  CustomPlot,
+  PlacedWorldElement,
+  PlotBridgeSpec,
+  UserWorldLayoutData,
+} from '@/config/expansionPlots';
 import { getElementMemoryRecord, toElementMemoryDetail } from '@/data/elementMemories';
 import { SEED_DATASET } from '@/data/seedDataset';
 import { findNextFreeBuildingSlot, screenContentSafety } from '@/lib/cityLayout';
@@ -321,36 +326,91 @@ export async function getCityBuildings(currentUserId?: string | null): Promise<C
     .filter((b) => (b.status ?? 'approved') === 'approved');
 }
 
-export async function getUserWorldLayout(userId: string): Promise<{
-  customPlots: CustomPlot[];
-  customBridges: PlotBridgeSpec[];
-} | null> {
+export async function getUserWorldLayout(userId: string): Promise<UserWorldLayoutData | null> {
   if (!isSupabaseConfigured || !supabase) return null;
   const { data, error } = await supabase
     .from('user_world_layouts')
-    .select('custom_plots, custom_bridges')
+    .select('starter_plot, custom_plots, custom_bridges, world_elements, building_positions')
     .eq('user_id', userId)
     .maybeSingle();
   if (error || !data) return null;
+  const sp = data.starter_plot;
+  const bp = data.building_positions;
   return {
+    starterPlot:
+      sp && typeof sp === 'object' && !Array.isArray(sp) ? (sp as CustomPlot) : null,
     customPlots: Array.isArray(data.custom_plots) ? (data.custom_plots as CustomPlot[]) : [],
     customBridges: Array.isArray(data.custom_bridges)
       ? (data.custom_bridges as PlotBridgeSpec[])
       : [],
+    worldElements: Array.isArray(data.world_elements)
+      ? (data.world_elements as PlacedWorldElement[])
+      : [],
+    buildingPositions:
+      bp && typeof bp === 'object' && !Array.isArray(bp)
+        ? (bp as Record<string, { x: number; z: number }>)
+        : {},
   };
 }
 
 export async function saveUserWorldLayout(
   userId: string,
-  customPlots: CustomPlot[],
-  customBridges: PlotBridgeSpec[]
+  layout: UserWorldLayoutData
 ): Promise<void> {
   if (!isSupabaseConfigured || !supabase) return;
   await supabase.from('user_world_layouts').upsert({
     user_id: userId,
-    custom_plots: customPlots,
-    custom_bridges: customBridges,
+    starter_plot: layout.starterPlot ?? null,
+    custom_plots: layout.customPlots,
+    custom_bridges: layout.customBridges,
+    world_elements: layout.worldElements,
+    building_positions: layout.buildingPositions,
     updated_at: new Date().toISOString(),
+  });
+}
+
+export async function deleteAllUserMemories(userId: string): Promise<void> {
+  if (isSupabaseConfigured && supabase) {
+    const { data: userMemories, error: listErr } = await supabase
+      .from('memories')
+      .select('id')
+      .eq('user_id', userId);
+    if (listErr) throw new Error(listErr.message);
+
+    const ids = (userMemories ?? []).map((r) => r.id as string).filter(Boolean);
+    if (ids.length === 0) return;
+
+    const { data: mediaRows } = await supabase
+      .from('media')
+      .select('storage_path')
+      .in('memory_id', ids);
+
+    const { error: delErr } = await supabase
+      .from('memories')
+      .delete()
+      .eq('user_id', userId);
+    if (delErr) throw new Error(delErr.message);
+
+    const paths = (mediaRows ?? [])
+      .map((r) => r.storage_path as string | null)
+      .filter((p): p is string => Boolean(p));
+    if (paths.length > 0) {
+      await supabase.storage.from('memory-media').remove(paths).catch(() => undefined);
+    }
+    return;
+  }
+
+  const local = readLocalUserData();
+  const removedIds = new Set(local.memories.filter((m) => m.userId === userId).map((m) => m.id));
+  const nextSaved: Record<string, string[]> = {};
+  for (const [uid, ids] of Object.entries(local.savedByUser)) {
+    nextSaved[uid] = uid === userId ? [] : ids.filter((id) => !removedIds.has(id));
+  }
+  writeLocalUserData({
+    ...local,
+    memories: local.memories.filter((m) => m.userId !== userId),
+    buildings: local.buildings.filter((b) => !removedIds.has(b.memoryId)),
+    savedByUser: nextSaved,
   });
 }
 

@@ -12,10 +12,15 @@ import { useQueryClient } from '@tanstack/react-query';
 import { DISTRICT_FOOTPRINTS } from '@/config/cityDistricts';
 import {
   computeBridgeEndpoints,
+  DEFAULT_PERSONAL_STARTER_PLOT,
   getAllPlotAnchors,
+  getPersonalPlotAnchors,
+  syncBridgeEndpoints,
   type BridgeStyle,
   type CustomPlot,
+  type PlacedWorldElement,
   type PlotBridgeSpec,
+  type WorldElementKind,
 } from '@/config/expansionPlots';
 import { getElementMemoryRecord } from '@/data/elementMemories';
 import { SEED_DATASET } from '@/data/seedDataset';
@@ -31,7 +36,7 @@ import {
   signOutSession,
   updateProfileDisplayName,
 } from '@/lib/api/authApi';
-import { getUserWorldLayout, saveUserWorldLayout } from '@/lib/api/cityApi';
+import { deleteAllUserMemories, getUserWorldLayout, saveUserWorldLayout } from '@/lib/api/cityApi';
 import {
   cityQueryKeys,
   useCityBuildingsQuery,
@@ -262,7 +267,7 @@ interface CityContextValue {
   openCreateWizard: () => void;
   closeCreateWizard: () => void;
   risingBuilding: CityBuilding | null;
-  beginBuildingRise: (created: CreateMemoryResult) => void;
+  beginBuildingRise: (created: CreateMemoryResult, targetPlotId?: string) => void;
   skipBuildingRise: () => void;
   justBuiltMemoryId: string | null;
   clearJustBuilt: () => void;
@@ -372,10 +377,22 @@ interface CityContextValue {
   setElementLight: (elementId: string, lit: boolean) => void;
   setAllElementLights: (lit: boolean) => void;
 
+  starterPlot: CustomPlot;
   customPlots: CustomPlot[];
   customBridges: PlotBridgeSpec[];
+  worldElements: PlacedWorldElement[];
+  buildingPositions: Record<string, { x: number; z: number }>;
   plotsModalOpen: boolean;
   setPlotsModalOpen: (open: boolean) => void;
+  customizerOpen: boolean;
+  setCustomizerOpen: (open: boolean) => void;
+  customizeMode: boolean;
+  setCustomizeMode: (on: boolean) => void;
+  selectedWorldItem: { kind: 'element' | 'plot' | 'building'; id: string } | null;
+  setSelectedWorldItem: (item: { kind: 'element' | 'plot' | 'building'; id: string } | null) => void;
+  isDraggingWorldItem: boolean;
+  setIsDraggingWorldItem: (dragging: boolean) => void;
+  renameStarterPlot: (patch: Partial<Pick<CustomPlot, 'name' | 'subtitle' | 'accentColor' | 'lightColor' | 'radius'>>) => void;
   createCustomPlot: (input: {
     siteId?: string;
     name: string;
@@ -396,6 +413,14 @@ interface CityContextValue {
   ) => PlotBridgeSpec | null;
   removeCustomBridge: (bridgeId: string) => void;
   flyToPlot: (plotId: string) => void;
+  addWorldElement: (kind: WorldElementKind, targetPlotId?: string) => PlacedWorldElement;
+  moveWorldItem: (kind: 'element' | 'plot' | 'building', id: string, x: number, z: number) => void;
+  updateWorldElement: (
+    id: string,
+    patch: Partial<Pick<PlacedWorldElement, 'rotation' | 'scale' | 'label' | 'x' | 'z'>>
+  ) => void;
+  removeWorldElement: (id: string) => void;
+  clearWholePlot: (options: { includeMemories: boolean }) => Promise<void>;
 
   canvasWrapperRef: React.RefObject<HTMLDivElement | null>;
   focusCanvas: () => void;
@@ -538,10 +563,23 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [treeWalking, setTreeWalking] = useState(false);
   const [treeListModalOpen, setTreeListModalOpen] = useState(false);
 
-  // User-created Expansion Plots & Custom Bridges (scoped per user & synced to cloud when signed in)
+  // Personal Mindmap World Layout: starter plot, extra plots, bridges, customizable draggable elements & buildings
   const [plotsModalOpen, setPlotsModalOpen] = useState(false);
+  const [customizerOpen, setCustomizerOpen] = useState(false);
+  const [customizeMode, setCustomizeMode] = useState(false);
+  const [selectedWorldItem, setSelectedWorldItem] = useState<{
+    kind: 'element' | 'plot' | 'building';
+    id: string;
+  } | null>(null);
+  const [isDraggingWorldItem, setIsDraggingWorldItem] = useState(false);
+
+  const [starterPlot, setStarterPlot] = useState<CustomPlot>(DEFAULT_PERSONAL_STARTER_PLOT);
   const [customPlots, setCustomPlots] = useState<CustomPlot[]>([]);
   const [customBridges, setCustomBridges] = useState<PlotBridgeSpec[]>([]);
+  const [worldElements, setWorldElements] = useState<PlacedWorldElement[]>([]);
+  const [buildingPositions, setBuildingPositions] = useState<Record<string, { x: number; z: number }>>(
+    {}
+  );
   const layoutScopeRef = useRef<string | null>(null);
   const layoutHydratedRef = useRef(false);
 
@@ -550,22 +588,49 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
     layoutScopeRef.current = scope;
     layoutHydratedRef.current = false;
 
-    const plotsKey = `city_custom_plots_v2:${scope}`;
-    const bridgesKey = `city_custom_bridges_v2:${scope}`;
+    const layoutKey = `city_custom_layout_v3:${scope}`;
+    const legacyPlotsKey = `city_custom_plots_v2:${scope}`;
+    const legacyBridgesKey = `city_custom_bridges_v2:${scope}`;
+    let initialStarter: CustomPlot = { ...DEFAULT_PERSONAL_STARTER_PLOT };
     let initialPlots: CustomPlot[] = [];
     let initialBridges: PlotBridgeSpec[] = [];
+    let initialElements: PlacedWorldElement[] = [];
+    let initialBldPos: Record<string, { x: number; z: number }> = {};
+
     if (typeof window !== 'undefined' && typeof window.localStorage?.getItem === 'function') {
       try {
-        const rp = window.localStorage.getItem(plotsKey);
-        const rb = window.localStorage.getItem(bridgesKey);
-        if (rp) initialPlots = JSON.parse(rp) as CustomPlot[];
-        if (rb) initialBridges = JSON.parse(rb) as PlotBridgeSpec[];
+        const rawV3 = window.localStorage.getItem(layoutKey);
+        if (rawV3) {
+          const parsed = JSON.parse(rawV3) as {
+            starterPlot?: CustomPlot;
+            customPlots?: CustomPlot[];
+            customBridges?: PlotBridgeSpec[];
+            worldElements?: PlacedWorldElement[];
+            buildingPositions?: Record<string, { x: number; z: number }>;
+          };
+          if (parsed.starterPlot) initialStarter = parsed.starterPlot;
+          if (Array.isArray(parsed.customPlots)) initialPlots = parsed.customPlots;
+          if (Array.isArray(parsed.customBridges)) initialBridges = parsed.customBridges;
+          if (Array.isArray(parsed.worldElements)) initialElements = parsed.worldElements;
+          if (parsed.buildingPositions && typeof parsed.buildingPositions === 'object') {
+            initialBldPos = parsed.buildingPositions;
+          }
+        } else {
+          const rp = window.localStorage.getItem(legacyPlotsKey);
+          const rb = window.localStorage.getItem(legacyBridgesKey);
+          if (rp) initialPlots = JSON.parse(rp) as CustomPlot[];
+          if (rb) initialBridges = JSON.parse(rb) as PlotBridgeSpec[];
+        }
       } catch {
         // Ignore corrupted layout JSON
       }
     }
+    setStarterPlot(initialStarter);
     setCustomPlots(initialPlots);
     setCustomBridges(initialBridges);
+    setWorldElements(initialElements);
+    setBuildingPositions(initialBldPos);
+    setSelectedWorldItem(null);
 
     if (!user?.id || !isSupabaseConfigured) {
       layoutHydratedRef.current = true;
@@ -577,8 +642,11 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
       .then((cloud) => {
         if (cancelled || layoutScopeRef.current !== scope) return;
         if (cloud) {
+          if (cloud.starterPlot) setStarterPlot(cloud.starterPlot);
           setCustomPlots(cloud.customPlots);
           setCustomBridges(cloud.customBridges);
+          setWorldElements(cloud.worldElements);
+          setBuildingPositions(cloud.buildingPositions);
         }
       })
       .finally(() => {
@@ -596,22 +664,42 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!layoutHydratedRef.current) return;
     const scope = layoutScopeRef.current;
     if (!scope) return;
+    const payload = {
+      starterPlot,
+      customPlots,
+      customBridges,
+      worldElements,
+      buildingPositions,
+    };
     if (typeof window !== 'undefined' && typeof window.localStorage?.setItem === 'function') {
-      window.localStorage.setItem(`city_custom_plots_v2:${scope}`, JSON.stringify(customPlots));
-      window.localStorage.setItem(
-        `city_custom_bridges_v2:${scope}`,
-        JSON.stringify(customBridges)
-      );
+      window.localStorage.setItem(`city_custom_layout_v3:${scope}`, JSON.stringify(payload));
     }
     if (user?.id && scope === user.id && isSupabaseConfigured) {
-      void saveUserWorldLayout(user.id, customPlots, customBridges).catch(() => undefined);
+      void saveUserWorldLayout(user.id, payload).catch(() => undefined);
     }
-  }, [customPlots, customBridges, user?.id]);
+  }, [starterPlot, customPlots, customBridges, worldElements, buildingPositions, user?.id]);
+
+  const renameStarterPlot = useCallback(
+    (
+      patch: Partial<
+        Pick<CustomPlot, 'name' | 'subtitle' | 'accentColor' | 'lightColor' | 'radius'>
+      >
+    ) => {
+      setStarterPlot((prev) => ({
+        ...prev,
+        ...patch,
+        name: patch.name !== undefined ? patch.name.trim() || prev.name : prev.name,
+      }));
+    },
+    []
+  );
 
   const connectPlotsWithBridge = useCallback(
     (fromPlotId: string, toPlotId: string, style: BridgeStyle = 'stone'): PlotBridgeSpec | null => {
       if (!fromPlotId || !toPlotId || fromPlotId === toPlotId) return null;
-      const anchors = getAllPlotAnchors(customPlots);
+      const anchors = user?.id
+        ? getPersonalPlotAnchors(starterPlot, customPlots)
+        : getAllPlotAnchors(customPlots);
       const a = anchors.find((p) => p.id === fromPlotId);
       const b = anchors.find((p) => p.id === toPlotId);
       if (!a || !b) return null;
@@ -634,7 +722,7 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setCustomBridges((prev) => [...prev, created]);
       return created;
     },
-    [customPlots, customBridges]
+    [user?.id, starterPlot, customPlots, customBridges]
   );
 
   const createCustomPlot = useCallback(
@@ -650,22 +738,26 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
       autoBridgeTo?: string;
       bridgeStyle?: BridgeStyle;
     }): CustomPlot => {
-      const id = input.siteId || `plot-${Date.now()}`;
+      const id =
+        input.siteId || `plot-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
       const plot: CustomPlot = {
         id,
-        name: input.name.trim() || 'Waterfront Plot',
+        name: input.name.trim() || 'Mindmap Plot',
         centerX: input.centerX,
         centerZ: input.centerZ,
-        radius: input.radius ?? 5.6,
+        radius: input.radius ?? 6.2,
         accentColor: input.accentColor,
         lightColor: input.lightColor,
-        subtitle: input.subtitle?.trim() || 'New neighborhood island ready for bridges & memories',
+        subtitle: input.subtitle?.trim() || 'Custom mindmap island ready for stories & elements',
         createdAt: new Date().toISOString(),
       };
-      setCustomPlots((prev) => [...prev.filter((p) => p.id !== id), plot]);
+      const nextPlots = [...customPlots.filter((p) => p.id !== id), plot];
+      setCustomPlots(nextPlots);
 
       if (input.autoBridgeTo && input.autoBridgeTo !== id) {
-        const anchors = getAllPlotAnchors([...customPlots.filter((p) => p.id !== id), plot]);
+        const anchors = user?.id
+          ? getPersonalPlotAnchors(starterPlot, nextPlots)
+          : getAllPlotAnchors(nextPlots);
         const targetAnchor = anchors.find((a) => a.id === input.autoBridgeTo);
         if (targetAnchor) {
           const endpoints = computeBridgeEndpoints(
@@ -694,13 +786,13 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       setCameraFlyRequest({
         target: [plot.centerX, 0.5, plot.centerZ],
-        zoom: 24,
+        zoom: 22,
         duration: 1.0,
         nonce: Date.now(),
       });
       return plot;
     },
-    [customPlots]
+    [customPlots, user?.id, starterPlot]
   );
 
   const removeCustomPlot = useCallback((plotId: string) => {
@@ -708,6 +800,7 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setCustomBridges((prev) =>
       prev.filter((br) => br.fromPlotId !== plotId && br.toPlotId !== plotId)
     );
+    setSelectedWorldItem((prev) => (prev?.kind === 'plot' && prev.id === plotId ? null : prev));
   }, []);
 
   const removeCustomBridge = useCallback((bridgeId: string) => {
@@ -716,16 +809,151 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const flyToPlot = useCallback(
     (plotId: string) => {
-      const anchor = getAllPlotAnchors(customPlots).find((a) => a.id === plotId);
+      const anchors = user?.id
+        ? getPersonalPlotAnchors(starterPlot, customPlots)
+        : getAllPlotAnchors(customPlots);
+      const anchor = anchors.find((a) => a.id === plotId);
       if (!anchor) return;
       setCameraFlyRequest({
         target: [anchor.centerX, 0.5, anchor.centerZ],
-        zoom: 25,
+        zoom: 24,
         duration: 0.95,
         nonce: Date.now(),
       });
     },
-    [customPlots]
+    [user?.id, starterPlot, customPlots]
+  );
+
+  const addWorldElement = useCallback(
+    (kind: WorldElementKind, targetPlotId?: string): PlacedWorldElement => {
+      const targetPlot =
+        (targetPlotId &&
+          (targetPlotId === starterPlot.id
+            ? starterPlot
+            : customPlots.find((p) => p.id === targetPlotId))) ||
+        starterPlot;
+
+      const idx = worldElements.length;
+      const angle = (idx * 2.39996) % (Math.PI * 2);
+      const maxR = Math.max(1.8, targetPlot.radius - 1.5);
+      const dist = Math.min(maxR, 1.4 + (idx % 5) * 1.15);
+      const x = Number((targetPlot.centerX + Math.cos(angle) * dist).toFixed(2));
+      const z = Number((targetPlot.centerZ + Math.sin(angle) * dist).toFixed(2));
+      const item: PlacedWorldElement = {
+        id: `el-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        kind,
+        x,
+        z,
+        rotation: 0,
+        scale: 1,
+      };
+      setWorldElements((prev) => [...prev, item]);
+      setSelectedWorldItem({ kind: 'element', id: item.id });
+      setCustomizeMode(true);
+      setCameraFlyRequest({
+        target: [x, 0.5, z],
+        zoom: 24,
+        duration: 0.75,
+        nonce: Date.now() + Math.random(),
+      });
+      return item;
+    },
+    [starterPlot, customPlots, worldElements.length]
+  );
+
+  const moveWorldItem = useCallback(
+    (kind: 'element' | 'plot' | 'building', id: string, rawX: number, rawZ: number) => {
+      const x = Number(Math.max(-64, Math.min(64, rawX)).toFixed(2));
+      const z = Number(Math.max(-64, Math.min(64, rawZ)).toFixed(2));
+
+      if (kind === 'element') {
+        setWorldElements((prev) => prev.map((el) => (el.id === id ? { ...el, x, z } : el)));
+        return;
+      }
+
+      if (kind === 'building') {
+        setBuildingPositions((prev) => ({ ...prev, [id]: { x, z } }));
+        return;
+      }
+
+      if (kind === 'plot') {
+        if (id === starterPlot.id) {
+          const nextStarter = { ...starterPlot, centerX: x, centerZ: z };
+          setStarterPlot(nextStarter);
+          const anchors = getPersonalPlotAnchors(nextStarter, customPlots);
+          setCustomBridges((prev) => syncBridgeEndpoints(prev, anchors));
+        } else {
+          const nextPlots = customPlots.map((cp) =>
+            cp.id === id ? { ...cp, centerX: x, centerZ: z } : cp
+          );
+          setCustomPlots(nextPlots);
+          const anchors = getPersonalPlotAnchors(starterPlot, nextPlots);
+          setCustomBridges((prev) => syncBridgeEndpoints(prev, anchors));
+        }
+      }
+    },
+    [starterPlot, customPlots]
+  );
+
+  const updateWorldElement = useCallback(
+    (
+      id: string,
+      patch: Partial<Pick<PlacedWorldElement, 'rotation' | 'scale' | 'label' | 'x' | 'z'>>
+    ) => {
+      setWorldElements((prev) => prev.map((el) => (el.id === id ? { ...el, ...patch } : el)));
+    },
+    []
+  );
+
+  const removeWorldElement = useCallback((id: string) => {
+    setWorldElements((prev) => prev.filter((el) => el.id !== id));
+    setSelectedWorldItem((prev) => (prev?.kind === 'element' && prev.id === id ? null : prev));
+  }, []);
+
+  const clearWholePlot = useCallback(
+    async (options: { includeMemories: boolean }) => {
+      const resetStarter: CustomPlot = {
+        ...DEFAULT_PERSONAL_STARTER_PLOT,
+        createdAt: new Date().toISOString(),
+      };
+      setStarterPlot(resetStarter);
+      setCustomPlots([]);
+      setCustomBridges([]);
+      setWorldElements([]);
+      setBuildingPositions({});
+      setSelectedWorldItem(null);
+      setSelectedMemoryId(null);
+      setJustBuiltMemoryId(null);
+
+      if (options.includeMemories && user?.id) {
+        await deleteAllUserMemories(user.id);
+        queryClient.setQueryData(cityQueryKeys.buildings(user.id), []);
+        await queryClient.invalidateQueries({ queryKey: ['city'] });
+      }
+
+      const scope = user?.id ?? 'guest';
+      const emptyPayload = {
+        starterPlot: resetStarter,
+        customPlots: [],
+        customBridges: [],
+        worldElements: [],
+        buildingPositions: {},
+      };
+      if (typeof window !== 'undefined' && typeof window.localStorage?.setItem === 'function') {
+        window.localStorage.setItem(`city_custom_layout_v3:${scope}`, JSON.stringify(emptyPayload));
+      }
+      if (user?.id && isSupabaseConfigured) {
+        await saveUserWorldLayout(user.id, emptyPayload).catch(() => undefined);
+      }
+
+      setCameraFlyRequest({
+        target: [0, 0, 0],
+        zoom: 22,
+        duration: 0.85,
+        nonce: Date.now() + Math.random(),
+      });
+    },
+    [user?.id, queryClient]
   );
 
   const canvasWrapperRef = useRef<HTMLDivElement | null>(null);
@@ -740,7 +968,28 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const toggleSaveMutation = useToggleSaveMutation(user?.id ?? null);
 
   const districts = useMemo(() => districtsQuery.data ?? [], [districtsQuery.data]);
-  const buildings = useMemo(() => buildingsQuery.data ?? [], [buildingsQuery.data]);
+  const rawBuildings = useMemo(() => buildingsQuery.data ?? [], [buildingsQuery.data]);
+  const buildings = useMemo(() => {
+    if (!user?.id) return rawBuildings;
+    const anchors = getPersonalPlotAnchors(starterPlot, customPlots);
+    return rawBuildings.map((b, idx) => {
+      const overridden = buildingPositions[b.memoryId];
+      if (overridden) {
+        return { ...b, posX: overridden.x, posZ: overridden.z };
+      }
+      const onPlot = anchors.some(
+        (a) => Math.hypot(b.posX - a.centerX, b.posZ - a.centerZ) <= a.radius + 1.5
+      );
+      if (onPlot) return b;
+      const angle = (idx * 2.39996) % (Math.PI * 2);
+      const dist = Math.min(Math.max(1.5, starterPlot.radius - 2.0), 2.1 + (idx % 4) * 1.4);
+      return {
+        ...b,
+        posX: Number((starterPlot.centerX + Math.cos(angle) * dist).toFixed(2)),
+        posZ: Number((starterPlot.centerZ + Math.sin(angle) * dist).toFixed(2)),
+      };
+    });
+  }, [rawBuildings, user?.id, starterPlot, customPlots, buildingPositions]);
   const landmarks = useMemo(() => landmarksQuery.data ?? [], [landmarksQuery.data]);
 
   // Track whether the signed-in user started with a blank map (0 stored memories)
@@ -807,9 +1056,12 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
       for (let i = 0; i < 64; i += 1) {
         next[`lantern-${i}`] = lit;
       }
+      worldElements.forEach((el) => {
+        next[el.id] = lit;
+      });
       setElementLights(next);
     },
-    [buildings]
+    [buildings, worldElements]
   );
   const savedIds = useMemo(() => savedQuery.data ?? [], [savedQuery.data]);
   const unreadNotificationCount = useMemo(
@@ -1063,16 +1315,34 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const flyToOverview = useCallback(() => {
     setActiveDistrictId(null);
+    if (user?.id) {
+      setCameraFlyRequest({
+        target: [starterPlot.centerX, 0, starterPlot.centerZ],
+        zoom: 22,
+        duration: 0.9,
+        nonce: Date.now() + Math.random(),
+      });
+      return;
+    }
     setCameraFlyRequest({
       target: [0, 0, 2],
       zoom: 17.5,
       duration: 0.9,
       nonce: Date.now() + Math.random(),
     });
-  }, []);
+  }, [user?.id, starterPlot.centerX, starterPlot.centerZ]);
 
   const flyToConstructionQuarter = useCallback(() => {
     setRoute('/');
+    if (user?.id) {
+      setCameraFlyRequest({
+        target: [starterPlot.centerX, 0, starterPlot.centerZ],
+        zoom: 24,
+        duration: 0.9,
+        nonce: Date.now() + Math.random(),
+      });
+      return;
+    }
     setActiveDistrictId('dream-district');
     setCameraFlyRequest({
       target: [26, 0, 20],
@@ -1080,10 +1350,21 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
       duration: 0.9,
       nonce: Date.now() + Math.random(),
     });
-  }, []);
+  }, [user?.id, starterPlot.centerX, starterPlot.centerZ]);
 
   const flyToDistrict = useCallback(
     (districtId: DistrictId) => {
+      if (user?.id) {
+        setRoute('/');
+        setActiveDistrictId(districtId);
+        setCameraFlyRequest({
+          target: [starterPlot.centerX, 0, starterPlot.centerZ],
+          zoom: 23,
+          duration: 0.9,
+          nonce: Date.now() + Math.random(),
+        });
+        return;
+      }
       const fp = DISTRICT_FOOTPRINTS[districtId];
       if (!fp) return;
       setRoute('/');
@@ -1095,7 +1376,7 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
         nonce: Date.now() + Math.random(),
       });
     },
-    []
+    [user?.id, starterPlot.centerX, starterPlot.centerZ]
   );
 
   const selectBuildingByMemoryId = useCallback(
@@ -1441,7 +1722,7 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const beginBuildingRise = useCallback(
-    (created: CreateMemoryResult) => {
+    (created: CreateMemoryResult, targetPlotId?: string) => {
       const prefersReduced =
         typeof window !== 'undefined' &&
         window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1451,12 +1732,31 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setRoute('/');
       setActiveDistrictId(created.building.districtId);
 
+      let placedBuilding = created.building;
+      if (user?.id) {
+        const anchors = getPersonalPlotAnchors(starterPlot, customPlots);
+        const chosenPlot =
+          (targetPlotId && anchors.find((a) => a.id === targetPlotId)) || anchors[0];
+        if (chosenPlot) {
+          const existingCount = rawBuildings.length;
+          const angle = (existingCount * 2.39996) % (Math.PI * 2);
+          const dist = Math.min(Math.max(1.4, chosenPlot.radius - 1.9), 2.0 + (existingCount % 4) * 1.4);
+          const px = Number((chosenPlot.centerX + Math.cos(angle) * dist).toFixed(2));
+          const pz = Number((chosenPlot.centerZ + Math.sin(angle) * dist).toFixed(2));
+          placedBuilding = { ...created.building, posX: px, posZ: pz };
+          setBuildingPositions((prev) => ({
+            ...prev,
+            [created.building.memoryId]: { x: px, z: pz },
+          }));
+        }
+      }
+
       queryClient.setQueryData<CityBuilding[]>(
         cityQueryKeys.buildings(user?.id ?? null),
         (prev) => {
           const base = prev ?? [];
-          if (base.some((b) => b.id === created.building.id)) return base;
-          return [...base, created.building];
+          if (base.some((b) => b.id === placedBuilding.id)) return base;
+          return [...base, placedBuilding];
         }
       );
       queryClient.setQueryData(
@@ -1464,9 +1764,9 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
         created.memory
       );
 
-      setRisingBuilding(created.building);
+      setRisingBuilding(placedBuilding);
       setCameraFlyRequest({
-        target: [created.building.posX, 0.7, created.building.posZ],
+        target: [placedBuilding.posX, 0.7, placedBuilding.posZ],
         zoom: 35,
         duration: prefersReduced ? 0.25 : 1.15,
         nonce: Date.now() + Math.random(),
@@ -1475,10 +1775,10 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const sequenceMs = prefersReduced ? 700 : 4300;
       if (riseTimerRef.current !== null) window.clearTimeout(riseTimerRef.current);
       riseTimerRef.current = window.setTimeout(() => {
-        finishRiseSequence(created.building);
+        finishRiseSequence(placedBuilding);
       }, sequenceMs);
     },
-    [queryClient, user?.id, finishRiseSequence]
+    [queryClient, user?.id, starterPlot, customPlots, rawBuildings.length, finishRiseSequence]
   );
 
   const skipBuildingRise = useCallback(() => {
@@ -1679,15 +1979,32 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
     toggleElementLight,
     setElementLight,
     setAllElementLights,
+    starterPlot,
     customPlots,
     customBridges,
+    worldElements,
+    buildingPositions,
     plotsModalOpen,
     setPlotsModalOpen,
+    customizerOpen,
+    setCustomizerOpen,
+    customizeMode,
+    setCustomizeMode,
+    selectedWorldItem,
+    setSelectedWorldItem,
+    isDraggingWorldItem,
+    setIsDraggingWorldItem,
+    renameStarterPlot,
     createCustomPlot,
     removeCustomPlot,
     connectPlotsWithBridge,
     removeCustomBridge,
     flyToPlot,
+    addWorldElement,
+    moveWorldItem,
+    updateWorldElement,
+    removeWorldElement,
+    clearWholePlot,
     canvasWrapperRef,
     focusCanvas,
   };

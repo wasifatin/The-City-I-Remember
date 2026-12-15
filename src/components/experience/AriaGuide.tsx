@@ -96,6 +96,7 @@ export const AriaGuide: React.FC = () => {
     isNewUserOnboarding,
     dismissNewUserOnboarding,
     setPlotsModalOpen,
+    setCustomizerOpen,
     justBuiltMemoryId,
   } = useCity();
   const { guide } = useFutureFx();
@@ -202,6 +203,8 @@ export const AriaGuide: React.FC = () => {
       if (!actionId) return;
       if (actionId === 'open_create') {
         openCreateWizard();
+      } else if (actionId === 'open_customizer') {
+        setCustomizerOpen(true);
       } else if (actionId === 'fly_childhood') {
         flyToDistrict('childhood-lane');
       } else if (actionId === 'fly_bonds') {
@@ -215,7 +218,7 @@ export const AriaGuide: React.FC = () => {
         close();
       }
     },
-    [openCreateWizard, flyToDistrict, setPlotsModalOpen, dismissNewUserOnboarding, close]
+    [openCreateWizard, setCustomizerOpen, flyToDistrict, setPlotsModalOpen, dismissNewUserOnboarding, close]
   );
 
   const handleQuestionSubmit = (e: React.FormEvent) => {

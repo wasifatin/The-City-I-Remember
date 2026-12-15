@@ -10,6 +10,7 @@ import { useReducedMotionPreference } from '@/hooks/useReducedMotionPreference';
 import { CityAtmosphere } from '@/components/city/CityAtmosphere';
 import { ReflectiveWater } from '@/components/city/ReflectiveWater';
 import { DistrictIslands } from '@/components/city/DistrictIslands';
+import { PersonalWorldLayer } from '@/components/city/PersonalWorldLayer';
 import { InstancedCityBuildings } from '@/components/city/InstancedBuildings';
 import { BuildingRiseSequence } from '@/components/city/BuildingRiseSequence';
 import { ConstellationArcs } from '@/components/city/ConstellationArcs';
@@ -32,6 +33,7 @@ interface CameraRigProps {
   flyRequest: CameraFlyRequest | null;
   enteredCity: boolean;
   isDrifting: boolean;
+  dragLocked?: boolean;
   reducedMotion: boolean;
 }
 
@@ -39,6 +41,7 @@ const CameraRig: React.FC<CameraRigProps> = ({
   flyRequest,
   enteredCity,
   isDrifting,
+  dragLocked = false,
   reducedMotion,
 }) => {
   const controlsRef = useRef<MapControlsImpl | null>(null);
@@ -314,6 +317,7 @@ const CameraRig: React.FC<CameraRigProps> = ({
   return (
     <MapControls
       ref={controlsRef}
+      enabled={!dragLocked}
       enableDamping
       dampingFactor={0.075}
       enableRotate
@@ -369,8 +373,16 @@ export const CityCanvas: React.FC = () => {
     lightSwitchMode,
     toggleElementLight,
     setElementLight,
+    starterPlot,
     customPlots,
     customBridges,
+    worldElements,
+    customizeMode,
+    selectedWorldItem,
+    setSelectedWorldItem,
+    isDraggingWorldItem,
+    setIsDraggingWorldItem,
+    moveWorldItem,
     flyToPlot,
     canvasWrapperRef,
     activateWebGLFallback,
@@ -458,6 +470,7 @@ export const CityCanvas: React.FC = () => {
           far: 260,
         }}
         onPointerMissed={() => {
+          setSelectedWorldItem(null);
           if (selectedMemoryId && !createWizardOpen && !risingBuilding) {
             selectBuildingByMemoryId(null);
           }
@@ -483,6 +496,7 @@ export const CityCanvas: React.FC = () => {
           flyRequest={cameraFlyRequest}
           enteredCity={enteredCity}
           isDrifting={createWizardOpen}
+          dragLocked={isDraggingWorldItem}
           reducedMotion={reducedMotion}
         />
 
@@ -493,22 +507,43 @@ export const CityCanvas: React.FC = () => {
           reducedMotion={reducedMotion}
         />
 
-        <DistrictIslands
-          themeMode={themeMode}
-          districts={districts}
-          buildings={buildings}
-          customPlots={customPlots}
-          customBridges={customBridges}
-          activeDistrictId={activeDistrictId}
-          reducedMotion={reducedMotion}
-          calmMode={calmMode}
-          elementLights={elementLights}
-          lightSwitchMode={lightSwitchMode}
-          onSelectDistrict={flyToDistrict}
-          onSelectCustomPlot={flyToPlot}
-          onSelectMemory={(memoryId) => selectBuildingByMemoryId(memoryId)}
-          onToggleLight={toggleElementLight}
-        />
+        {user ? (
+          <PersonalWorldLayer
+            themeMode={themeMode}
+            reducedMotion={reducedMotion}
+            starterPlot={starterPlot}
+            customPlots={customPlots}
+            customBridges={customBridges}
+            worldElements={worldElements}
+            buildings={buildings}
+            elementLights={elementLights}
+            lightSwitchMode={lightSwitchMode}
+            customizeMode={customizeMode}
+            selectedWorldItem={selectedWorldItem}
+            onSelectWorldItem={setSelectedWorldItem}
+            onDraggingChange={setIsDraggingWorldItem}
+            onMoveItem={moveWorldItem}
+            onToggleLight={toggleElementLight}
+            onFlyToPlot={flyToPlot}
+          />
+        ) : (
+          <DistrictIslands
+            themeMode={themeMode}
+            districts={districts}
+            buildings={buildings}
+            customPlots={customPlots}
+            customBridges={customBridges}
+            activeDistrictId={activeDistrictId}
+            reducedMotion={reducedMotion}
+            calmMode={calmMode}
+            elementLights={elementLights}
+            lightSwitchMode={lightSwitchMode}
+            onSelectDistrict={flyToDistrict}
+            onSelectCustomPlot={flyToPlot}
+            onSelectMemory={(memoryId) => selectBuildingByMemoryId(memoryId)}
+            onToggleLight={toggleElementLight}
+          />
+        )}
 
         <InstancedCityBuildings
           themeMode={themeMode}
@@ -522,10 +557,16 @@ export const CityCanvas: React.FC = () => {
           timeTravelRange={timeTravelRange}
           dimCity={createWizardOpen}
           reducedMotion={reducedMotion}
-          emptyDistrictIds={emptyDistrictIds}
+          emptyDistrictIds={user ? [] : emptyDistrictIds}
           elementLights={elementLights}
           lightSwitchMode={lightSwitchMode}
-          onSelect={(memoryId) => selectBuildingByMemoryId(memoryId)}
+          onSelect={(memoryId) => {
+            if (customizeMode && user) {
+              setSelectedWorldItem({ kind: 'building', id: memoryId });
+              return;
+            }
+            selectBuildingByMemoryId(memoryId);
+          }}
           onEnsureLit={(buildingId) => setElementLight(buildingId, true)}
           onToggleLight={toggleElementLight}
           onHover={setHoveredBuildingId}
@@ -542,16 +583,18 @@ export const CityCanvas: React.FC = () => {
           onHover={setHoveredBuildingId}
         />
 
-        <MemoryTreeGrove
-          themeMode={themeMode}
-          buildings={buildings}
-          userId={user?.id ?? null}
-          treeIsPublic={treeSettingsQuery.data?.isPublic ?? false}
-          walkingTree={treeWalking}
-          reducedMotion={reducedMotion}
-          onStopWalk={() => setTreeWalking(false)}
-          onSelectMemory={(memoryId) => selectBuildingByMemoryId(memoryId)}
-        />
+        {!user && (
+          <MemoryTreeGrove
+            themeMode={themeMode}
+            buildings={buildings}
+            userId={null}
+            treeIsPublic={treeSettingsQuery.data?.isPublic ?? false}
+            walkingTree={treeWalking}
+            reducedMotion={reducedMotion}
+            onStopWalk={() => setTreeWalking(false)}
+            onSelectMemory={(memoryId) => selectBuildingByMemoryId(memoryId)}
+          />
+        )}
 
         <ConstellationArcs
           themeMode={themeMode}
@@ -568,7 +611,7 @@ export const CityCanvas: React.FC = () => {
           <BuildingRiseSequence building={risingBuilding} reducedMotion={reducedMotion} />
         )}
 
-        <AnimalLife buildings={buildings} reducedMotion={reducedMotion} />
+        {!user && <AnimalLife buildings={buildings} reducedMotion={reducedMotion} />}
 
         {neonFx ? (
           <>

@@ -3,6 +3,8 @@ import {
   BookOpen,
   CalendarHeart,
   Compass,
+  Eraser,
+  Hand,
   Lightbulb,
   List,
   LogOut,
@@ -11,6 +13,7 @@ import {
   RotateCcw,
   RotateCw,
   Shield,
+  Sliders,
   Sun,
   Trees,
   User,
@@ -62,8 +65,14 @@ export const FloatingCityHud: React.FC = () => {
     lightSwitchMode,
     toggleLightSwitchMode,
     setAllElementLights,
+    starterPlot,
     customPlots,
+    worldElements,
     setPlotsModalOpen,
+    customizerOpen,
+    setCustomizerOpen,
+    customizeMode,
+    setCustomizeMode,
     flyToPlot,
   } = useCity();
 
@@ -72,6 +81,8 @@ export const FloatingCityHud: React.FC = () => {
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
+  const [savingName, setSavingName] = useState(false);
+  const [nameError, setNameError] = useState<string | null>(null);
 
   if (!enteredCity || createWizardOpen || route === '/admin' || route === '/recap') {
     return null;
@@ -159,11 +170,30 @@ export const FloatingCityHud: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setPlotsModalOpen(true)}
-                title="Create new harbor plots and connect them with arched bridges"
+                title="Create new mindmap plots and connect them with arched bridges"
                 className="diary-card inline-flex min-h-11 items-center gap-1.5 rounded-full px-3.5 py-2 font-ui-label text-xs text-cream/85 transition hover:border-gold/45 hover:text-gold"
               >
                 <Waypoints className="h-3.5 w-3.5 text-gold" />
                 <span className="hidden lg:inline">Plots &amp; Bridges</span>
+              </button>
+            )}
+
+            {route === '/' && user && (
+              <button
+                type="button"
+                onClick={() => setCustomizerOpen(!customizerOpen)}
+                aria-pressed={customizerOpen}
+                title="Add trees, lanterns, animals & landmarks, drag items anywhere, or clear plot"
+                className={`diary-card inline-flex min-h-11 items-center gap-1.5 rounded-full px-3.5 py-2 font-ui-label text-xs transition ${
+                  customizerOpen || customizeMode
+                    ? 'border-gold/65 bg-gold/18 text-gold'
+                    : 'text-cream/85 hover:border-gold/45 hover:text-gold'
+                }`}
+              >
+                <Sliders className="h-3.5 w-3.5 text-gold" />
+                <span className="hidden lg:inline">
+                  {customizeMode ? 'Customizing' : 'Customize'}
+                </span>
               </button>
             )}
 
@@ -235,32 +265,65 @@ export const FloatingCityHud: React.FC = () => {
                       <form
                         onSubmit={async (e) => {
                           e.preventDefault();
-                          await updateDisplayName(nameDraft);
-                          setEditingName(false);
+                          const clean = nameDraft.trim();
+                          if (!clean) {
+                            setNameError('Please enter a nickname.');
+                            return;
+                          }
+                          setSavingName(true);
+                          setNameError(null);
+                          try {
+                            await updateDisplayName(clean);
+                            setEditingName(false);
+                          } catch (err) {
+                            setNameError(
+                              err instanceof Error ? err.message : 'Could not save nickname.'
+                            );
+                          } finally {
+                            setSavingName(false);
+                          }
                         }}
                         className="mt-2 space-y-1.5 px-1"
                       >
+                        <label htmlFor="hud-nickname-input" className="sr-only">
+                          Nickname
+                        </label>
                         <input
+                          id="hud-nickname-input"
                           type="text"
+                          autoFocus
                           maxLength={48}
                           value={nameDraft}
-                          onChange={(e) => setNameDraft(e.target.value)}
-                          placeholder="Display name"
+                          onChange={(e) => {
+                            setNameDraft(e.target.value);
+                            setNameError(null);
+                          }}
+                          placeholder="Enter nickname"
                           className="w-full rounded-lg border border-gold/30 bg-midnight/80 px-2.5 py-1.5 text-xs text-cream"
                         />
+                        {nameError && (
+                          <p role="alert" className="text-[11px] text-gold">
+                            {nameError}
+                          </p>
+                        )}
                         <div className="flex justify-end gap-1.5">
                           <button
                             type="button"
-                            onClick={() => setEditingName(false)}
+                            disabled={savingName}
+                            onClick={() => {
+                              setEditingName(false);
+                              setNameError(null);
+                            }}
                             className="px-2 py-1 text-[11px] text-muted-blue hover:text-cream"
                           >
                             Cancel
                           </button>
                           <button
                             type="submit"
-                            className="rounded-md bg-gold/20 px-2.5 py-1 text-[11px] text-gold"
+                            disabled={savingName}
+                            className="rounded-md bg-gold/20 px-2.5 py-1 text-[11px] text-gold disabled:opacity-50"
                           >
-                            Save
+                            {savingName ? 'Saving…' : 'Save'}
                           </button>
                         </div>
                       </form>
@@ -269,6 +332,7 @@ export const FloatingCityHud: React.FC = () => {
                         type="button"
                         onClick={() => {
                           setNameDraft(user.username);
+                          setNameError(null);
                           setEditingName(true);
                         }}
                         className="mt-1 flex w-full items-center gap-2 rounded-lg px-2 py-2 font-ui-label text-xs text-cream/85 transition hover:bg-midnight/50"
@@ -362,86 +426,152 @@ export const FloatingCityHud: React.FC = () => {
         </div>
       )}
 
-      {/* Floating District Navigation Map (Explore view only) */}
+      {/* Floating District / Mindmap Navigation Map (Explore view only) */}
       {route === '/' && (
         <aside
-          aria-label="Districts quick navigation"
+          aria-label={user ? 'Mindmap plots navigation' : 'Districts quick navigation'}
           className="diary-card fixed bottom-5 left-4 z-20 hidden w-60 rounded-2xl p-3.5 md:block"
         >
           <div className="flex items-center justify-between">
             <span className="font-ui-label text-[10px] tracking-[0.16em] uppercase text-gold">
-              City Districts
+              {user ? 'Your Mindmap' : 'City Districts'}
             </span>
             <button
               type="button"
               onClick={flyToOverview}
               className="font-ui-label text-[10px] text-muted-blue hover:text-cream"
             >
-              Memory Plaza
+              {user ? starterPlot.name : 'Memory Plaza'}
             </button>
           </div>
 
           <div className="mt-2.5 space-y-1">
-            {districts.map((d) => {
-              const isActive = activeDistrictId === d.id;
-              const count = buildings.filter((b) => b.districtId === d.id).length;
-              return (
+            {user ? (
+              <>
                 <button
-                  key={d.id}
                   type="button"
-                  onClick={() => flyToDistrict(d.id)}
-                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition ${
-                    isActive
-                      ? 'bg-gold/15 text-cream'
-                      : 'text-muted-blue hover:bg-midnight/40 hover:text-cream'
-                  }`}
+                  onClick={() => flyToPlot(starterPlot.id)}
+                  className="flex w-full items-center justify-between gap-2 rounded-lg bg-gold/10 px-2 py-1.5 text-left text-xs text-cream transition hover:bg-gold/18"
                 >
                   <span className="flex min-w-0 items-center gap-2">
                     <span
                       className="h-2 w-2 shrink-0 rounded-full"
-                      style={{ backgroundColor: d.visualTheme.accentColor }}
+                      style={{ backgroundColor: starterPlot.accentColor }}
                     />
-                    <span className="truncate">{d.name}</span>
+                    <span className="truncate">{starterPlot.name}</span>
                   </span>
-                  {d.id !== 'grove' && (
-                    <span className="font-ui-label text-[10px] text-muted-blue/75">{count}</span>
-                  )}
+                  <span className="font-ui-label text-[10px] text-gold/85">Start</span>
                 </button>
-              );
-            })}
-            <button
-              type="button"
-              onClick={flyToConstructionQuarter}
-              className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-muted-blue transition hover:bg-midnight/40 hover:text-cream"
-            >
-              <span className="flex min-w-0 items-center gap-2">
-                <span className="h-2 w-2 shrink-0 rounded-full bg-lavender" />
-                <span className="truncate">Construction Quarter</span>
-              </span>
-              <span className="font-ui-label text-[10px] text-muted-blue/75">
-                {buildings.filter((b) => b.kind === 'unfinished').length}
-              </span>
-            </button>
-            {customPlots.map((cp) => (
-              <button
-                key={cp.id}
-                type="button"
-                onClick={() => flyToPlot(cp.id)}
-                className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-cream/90 transition hover:bg-midnight/40 hover:text-gold"
-              >
-                <span className="flex min-w-0 items-center gap-2">
-                  <span
-                    className="h-2 w-2 shrink-0 rounded-full"
-                    style={{ backgroundColor: cp.accentColor }}
-                  />
-                  <span className="truncate">{cp.name}</span>
-                </span>
-                <span className="font-ui-label text-[10px] text-gold/80">Plot</span>
-              </button>
-            ))}
+                {customPlots.map((cp) => (
+                  <button
+                    key={cp.id}
+                    type="button"
+                    onClick={() => flyToPlot(cp.id)}
+                    className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-cream/90 transition hover:bg-midnight/40 hover:text-gold"
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span
+                        className="h-2 w-2 shrink-0 rounded-full"
+                        style={{ backgroundColor: cp.accentColor }}
+                      />
+                      <span className="truncate">{cp.name}</span>
+                    </span>
+                    <span className="font-ui-label text-[10px] text-gold/80">Plot</span>
+                  </button>
+                ))}
+                <p className="px-2 pt-1 text-[10px] text-muted-blue">
+                  {buildings.length} {buildings.length === 1 ? 'memory' : 'memories'} ·{' '}
+                  {worldElements.length} element{worldElements.length === 1 ? '' : 's'}
+                </p>
+              </>
+            ) : (
+              <>
+                {districts.map((d) => {
+                  const isActive = activeDistrictId === d.id;
+                  const count = buildings.filter((b) => b.districtId === d.id).length;
+                  return (
+                    <button
+                      key={d.id}
+                      type="button"
+                      onClick={() => flyToDistrict(d.id)}
+                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition ${
+                        isActive
+                          ? 'bg-gold/15 text-cream'
+                          : 'text-muted-blue hover:bg-midnight/40 hover:text-cream'
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span
+                          className="h-2 w-2 shrink-0 rounded-full"
+                          style={{ backgroundColor: d.visualTheme.accentColor }}
+                        />
+                        <span className="truncate">{d.name}</span>
+                      </span>
+                      {d.id !== 'grove' && (
+                        <span className="font-ui-label text-[10px] text-muted-blue/75">{count}</span>
+                      )}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={flyToConstructionQuarter}
+                  className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-muted-blue transition hover:bg-midnight/40 hover:text-cream"
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="h-2 w-2 shrink-0 rounded-full bg-lavender" />
+                    <span className="truncate">Construction Quarter</span>
+                  </span>
+                  <span className="font-ui-label text-[10px] text-muted-blue/75">
+                    {buildings.filter((b) => b.kind === 'unfinished').length}
+                  </span>
+                </button>
+                {customPlots.map((cp) => (
+                  <button
+                    key={cp.id}
+                    type="button"
+                    onClick={() => flyToPlot(cp.id)}
+                    className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-cream/90 transition hover:bg-midnight/40 hover:text-gold"
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span
+                        className="h-2 w-2 shrink-0 rounded-full"
+                        style={{ backgroundColor: cp.accentColor }}
+                      />
+                      <span className="truncate">{cp.name}</span>
+                    </span>
+                    <span className="font-ui-label text-[10px] text-gold/80">Plot</span>
+                  </button>
+                ))}
+              </>
+            )}
           </div>
 
           <div className="mt-2.5 border-t border-gold/15 pt-2 space-y-1.5">
+            {user && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setCustomizerOpen(true)}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-gold/40 bg-gold/15 py-1.5 font-ui-label text-[11px] text-cream transition hover:border-gold hover:bg-gold/25"
+                >
+                  <Sliders className="h-3.5 w-3.5 text-gold" />
+                  <span>Add &amp; Drag Elements</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCustomizeMode(!customizeMode)}
+                  className={`flex w-full items-center justify-center gap-1.5 rounded-lg border py-1.5 font-ui-label text-[11px] transition ${
+                    customizeMode
+                      ? 'border-gold bg-gold/25 text-gold'
+                      : 'border-muted-blue/25 text-cream/85 hover:border-gold/45 hover:text-gold'
+                  }`}
+                >
+                  <Hand className="h-3.5 w-3.5 text-gold" />
+                  <span>{customizeMode ? 'Drag Mode: ON' : 'Drag Mode: OFF'}</span>
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={() => setPlotsModalOpen(true)}
@@ -450,14 +580,25 @@ export const FloatingCityHud: React.FC = () => {
               <Waypoints className="h-3.5 w-3.5 text-gold" />
               <span>Add Plot / Bridge</span>
             </button>
-            <button
-              type="button"
-              onClick={() => setTreeListModalOpen(true)}
-              className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-muted-blue/20 py-1.5 font-ui-label text-[11px] text-cream/85 hover:border-gold/45 hover:text-gold"
-            >
-              <Trees className="h-3.5 w-3.5 text-gold" />
-              <span>Memory Tree list view</span>
-            </button>
+            {user ? (
+              <button
+                type="button"
+                onClick={() => setCustomizerOpen(true)}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-muted-blue/20 py-1.5 font-ui-label text-[11px] text-muted-blue hover:border-gold/45 hover:text-gold"
+              >
+                <Eraser className="h-3.5 w-3.5 text-gold" />
+                <span>Clear Whole Plot</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setTreeListModalOpen(true)}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-muted-blue/20 py-1.5 font-ui-label text-[11px] text-cream/85 hover:border-gold/45 hover:text-gold"
+              >
+                <Trees className="h-3.5 w-3.5 text-gold" />
+                <span>Memory Tree list view</span>
+              </button>
+            )}
           </div>
         </aside>
       )}

@@ -2,7 +2,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import {
+  DEFAULT_PERSONAL_STARTER_PLOT,
+  getPersonalPlotAnchors,
+  suggestNextMindmapPlotPosition,
+  syncBridgeEndpoints,
+} from '@/config/expansionPlots';
+import {
   createMemoryAndBuilding,
+  deleteAllUserMemories,
   getCityBuildings,
   getUserWorldLayout,
   saveUserWorldLayout,
@@ -98,9 +105,9 @@ describe('Logged-out demo vs signed-in personal worlds', () => {
     );
 
     await expect(
-      saveUserWorldLayout(
-        userA.id,
-        [
+      saveUserWorldLayout(userA.id, {
+        starterPlot: DEFAULT_PERSONAL_STARTER_PLOT,
+        customPlots: [
           {
             id: 'plot-a',
             name: 'Harbor Pier',
@@ -113,9 +120,24 @@ describe('Logged-out demo vs signed-in personal worlds', () => {
             createdAt: '2026-01-01T00:00:00Z',
           },
         ],
-        []
-      )
+        customBridges: [],
+        worldElements: [
+          {
+            id: 'el-tree-1',
+            kind: 'tree-spruce',
+            x: 1.5,
+            z: 2.0,
+            rotation: 0,
+            scale: 1,
+          },
+        ],
+        buildingPositions: {},
+      })
     ).resolves.toBeUndefined();
+
+    // Update nickname cleanly
+    const renamed = await updateProfileDisplayName(userA.id, 'Wasi Chronicler');
+    expect(renamed?.username).toBe('Wasi Chronicler');
 
     // 4. Returning User A sees their saved building, Discover/Archive entries, and no Echo crossover
     const aBuildings = await getCityBuildings(userA.id);
@@ -142,6 +164,40 @@ describe('Logged-out demo vs signed-in personal worlds', () => {
       query: 'Mango Courtyard',
     });
     expect(demoSearchForUserA.total).toBe(0);
+
+    // 7. Mindmap geometry helpers: single starter plot expands without overlap & bridges stay synced on plot drag
+    const nextPos = suggestNextMindmapPlotPosition(DEFAULT_PERSONAL_STARTER_PLOT, []);
+    const secondPlot = {
+      ...DEFAULT_PERSONAL_STARTER_PLOT,
+      id: 'plot-2',
+      name: 'Friends',
+      centerX: nextPos.centerX,
+      centerZ: nextPos.centerZ,
+      radius: 6,
+    };
+    const anchorsBefore = getPersonalPlotAnchors(DEFAULT_PERSONAL_STARTER_PLOT, [secondPlot]);
+    expect(anchorsBefore).toHaveLength(2);
+    const syncedAfterDrag = syncBridgeEndpoints(
+      [
+        {
+          id: 'br-1',
+          fromPlotId: DEFAULT_PERSONAL_STARTER_PLOT.id,
+          toPlotId: secondPlot.id,
+          from: [0, 0],
+          to: [nextPos.centerX, nextPos.centerZ],
+          style: 'stone',
+        },
+      ],
+      getPersonalPlotAnchors(DEFAULT_PERSONAL_STARTER_PLOT, [
+        { ...secondPlot, centerX: 30, centerZ: 10 },
+      ])
+    );
+    expect(syncedAfterDrag[0].to[0]).toBeGreaterThan(15);
+
+    // 8. Clear all memories for User A restarts User A to 0 buildings while leaving demo 40 intact
+    await deleteAllUserMemories(userA.id);
+    expect(await getCityBuildings(userA.id)).toHaveLength(0);
+    expect(await getCityBuildings(null)).toHaveLength(40);
   });
 });
 
@@ -158,8 +214,8 @@ describe('Aria continuous onboarding and wizard guidance', () => {
 
   it('produces blank-map onboarding steps, first-building celebration, wizard step tips, and contextual Q&A', () => {
     const blankSteps = getBlankCitySteps(0);
-    expect(blankSteps[0].title).toMatch(/blank city/i);
-    expect(blankSteps[0].actionId).toBe('open_create');
+    expect(blankSteps[0].title).toMatch(/blank plot/i);
+    expect(blankSteps[0].actionId).toBe('open_customizer');
 
     const builtSteps = getBlankCitySteps(1);
     expect(builtSteps[0].title).toMatch(/first memory is glowing/i);
@@ -262,6 +318,7 @@ describe('Aria continuous onboarding and wizard guidance', () => {
       isNewUserOnboarding: true,
       dismissNewUserOnboarding: vi.fn(),
       setPlotsModalOpen: vi.fn(),
+      setCustomizerOpen: vi.fn(),
       justBuiltMemoryId: null as string | null,
     };
 
@@ -284,7 +341,7 @@ describe('Aria continuous onboarding and wizard guidance', () => {
       vi.advanceTimersByTime(600);
     });
     expect(setGuideSpy).toHaveBeenCalledWith(true);
-    expect(screen.getByText(/Welcome to your blank city/i)).toBeTruthy();
+    expect(screen.getByText(/Welcome to your blank plot/i)).toBeTruthy();
 
     setGuideSpy.mockClear();
     mockCityState = {

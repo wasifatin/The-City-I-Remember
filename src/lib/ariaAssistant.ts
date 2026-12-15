@@ -3,6 +3,7 @@ import type { BuildingType, DistrictId, MemoryCategory, MemoryPrivacy } from '@/
 
 export type AriaActionId =
   | 'open_create'
+  | 'open_customizer'
   | 'fly_childhood'
   | 'fly_bonds'
   | 'open_plots'
@@ -67,24 +68,26 @@ export const ARIA_BLANK_CITY_FAQ: Array<{
   actionLabel?: string;
 }> = [
   {
-    q: 'Why is my map blank?',
-    a: 'Welcome! Signed-in accounts start with a clean personal canvas separate from the public demo showcase so every building you raise belongs strictly to you.',
-    actionId: 'open_create',
-    actionLabel: 'Build first memory',
+    q: 'Why do I see 1 empty plot?',
+    a: 'Your personal world begins as a pure blank starting plot so you can build your own mindmap—adding trees, lanterns, landmarks, animals, new plots, and bridges exactly how you wish.',
+    actionId: 'open_customizer',
+    actionLabel: 'Customize plot',
   },
   {
-    q: 'Will my memories stay saved?',
-    a: 'Yes. Everything you create—stories, photos, buildings, and custom plots or bridges—is saved to your Gmail account for whenever you return.',
+    q: 'How do I drag items?',
+    a: 'Open Customize at the top and toggle Drag Elements Anywhere ON. Then grab any tree, lantern, animal, building, or plot and drag it smoothly across the 3D scene.',
+    actionId: 'open_customizer',
+    actionLabel: 'Open Customize',
   },
   {
-    q: 'Which district fits my story?',
-    a: 'Childhood Lane fits early roots; Garden of Bonds holds friendship and family; Campus of Becoming preserves learning; Twilight Crossings keeps turning points; Dream District holds unfinished wishes; Quiet Gardens shelters peaceful moments.',
-  },
-  {
-    q: 'How do I add islands & bridges?',
-    a: 'Open Plots & Bridges from the top bar whenever you want to raise new waterfront plots or link two islands with a bridge.',
+    q: 'How do I connect plots?',
+    a: 'Open Plots & Bridges at the top bar to create new mindmap plots and span arched stone or wooden lantern bridges between them.',
     actionId: 'open_plots',
     actionLabel: 'Open Plots & Bridges',
+  },
+  {
+    q: 'Can I clear and restart?',
+    a: 'Yes! Open Customize Plot and click Clear Whole Plot at the bottom whenever you want to wipe everything back to 1 clean blank plot.',
   },
 ];
 
@@ -151,26 +154,26 @@ export function getBlankCitySteps(buildingCount: number): AriaGuideStep[] {
 
   return [
     {
-      title: 'Welcome to your blank city',
-      text: 'Your personal world begins quiet and empty across six islands, ready for your own memories. I will guide you step by step as you build.',
+      title: 'Welcome to your blank plot',
+      text: 'Your personal world starts as a single pure blank plot—with zero preset trees or clutter. Add memories, elements, new mindmap plots, and bridges anywhere you choose.',
+      actionLabel: 'Customize elements',
+      actionId: 'open_customizer',
+    },
+    {
+      title: 'Drag & arrange freely',
+      text: 'Turn Drag Mode ON inside Customize to grab trees, lanterns, animals, buildings, or even whole plots and drag them anywhere on your canvas.',
       actionLabel: 'Create first memory',
       actionId: 'open_create',
     },
     {
-      title: 'Choose where a chapter lives',
-      text: 'Each island holds a mood—from Childhood Lane and Garden of Bonds to Dream District for unfinished hopes. Click any island ring or use the builder next.',
-      actionLabel: 'Fly to Childhood Lane',
-      actionId: 'fly_childhood',
-    },
-    {
-      title: 'Your history saves to your Gmail',
-      text: 'Every story, photo, custom plot, and bridge stays linked to your account. Whenever you return later, your city opens straight to your own saved world.',
+      title: 'Grow your mindmap with plots & bridges',
+      text: 'Use Plots & Bridges in the top bar to branch out new custom islands, name them, and link them together with bridges—every layout saves to your Gmail account.',
       actionLabel: 'Open Plots & Bridges',
       actionId: 'open_plots',
     },
     {
-      title: 'Always private & under your control',
-      text: 'Signed-in memories stay inside your personal world experience. Ready to raise your very first building? I will keep coaching inside the builder.',
+      title: 'Restart anytime with Clear Whole Plot',
+      text: 'Want a fresh start? Click Clear Whole Plot inside Customize whenever you want to reset your mindmap back to 1 clean empty plot.',
       actionLabel: 'Start building now',
       actionId: 'open_create',
     },
@@ -272,11 +275,20 @@ export function answerAriaQuestion(question: string, ctx: AriaQuestionContext): 
     return {
       answer: ctx.isSignedIn
         ? ctx.buildingCount === 0
-          ? 'Your signed-in map starts intentionally blank so your personal world stays yours alone. Click Create Memory, follow my step tips inside the builder, and your first glowing building will rise right here.'
-          : 'Use Create Memory in the top bar anytime to raise another chapter in any district—each new memory adds light and constellations across your personal skyline.'
-        : 'Without signing in you explore the demo overview city. Sign in with Gmail at the top right to unlock your own blank map and step-by-step guidance.',
+          ? 'Your signed-in map starts intentionally blank on a single empty plot so you can build your own mindmap from zero—add trees, lanterns, animals, buildings, and new plots, then drag them anywhere.'
+          : 'Use Create Memory or Customize in the top bar anytime to raise another chapter or place custom elements across your personal mindmap.'
+        : 'Without signing in you explore the demo overview city. Sign in with Gmail at the top right to unlock your own blank plot and continuous guidance.',
       actionLabel: ctx.isSignedIn ? 'Open memory builder' : undefined,
       actionId: ctx.isSignedIn ? 'open_create' : undefined,
+    };
+  }
+
+  if (/\b(drag|move|reposition|customize|element|clear|restart|reset)\b/.test(q)) {
+    return {
+      answer:
+        'Open Customize in the top bar to add any tree, lantern, fountain, landmark, or animal onto your plot, toggle Drag Mode ON to drag items or plots anywhere in 3D, or click Clear Whole Plot to reset back to 1 empty plot.',
+      actionLabel: ctx.isSignedIn ? 'Open Customize' : undefined,
+      actionId: ctx.isSignedIn ? 'open_customizer' : undefined,
     };
   }
 

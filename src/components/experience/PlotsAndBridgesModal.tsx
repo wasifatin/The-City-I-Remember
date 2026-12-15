@@ -5,15 +5,20 @@ import {
   BASE_CITY_BRIDGES,
   EXPANSION_SITE_PRESETS,
   getAllPlotAnchors,
+  getPersonalPlotAnchors,
   PLOT_THEME_PALETTES,
+  suggestNextMindmapPlotPosition,
   type BridgeStyle,
 } from '@/config/expansionPlots';
 import { useCity } from '@/context/CityContext';
 
 export const PlotsAndBridgesModal: React.FC = () => {
   const {
+    user,
     plotsModalOpen,
     setPlotsModalOpen,
+    starterPlot,
+    renameStarterPlot,
     customPlots,
     customBridges,
     createCustomPlot,
@@ -21,8 +26,10 @@ export const PlotsAndBridgesModal: React.FC = () => {
     connectPlotsWithBridge,
     removeCustomBridge,
     flyToPlot,
+    setCustomizerOpen,
   } = useCity();
 
+  const isPersonalMindmap = Boolean(user);
   const [tab, setTab] = useState<'plot' | 'bridge'>('plot');
 
   const availablePresets = useMemo(() => {
@@ -33,17 +40,43 @@ export const PlotsAndBridgesModal: React.FC = () => {
   const [selectedSiteId, setSelectedSiteId] = useState<string>(
     EXPANSION_SITE_PRESETS[0].id
   );
-  const [plotName, setPlotName] = useState<string>(EXPANSION_SITE_PRESETS[0].defaultName);
-  const [plotSubtitle, setPlotSubtitle] = useState<string>(EXPANSION_SITE_PRESETS[0].subtitle);
+  const [plotName, setPlotName] = useState<string>(() =>
+    user ? 'Memory Chapter II' : EXPANSION_SITE_PRESETS[0].defaultName
+  );
+  const [plotSubtitle, setPlotSubtitle] = useState<string>(() =>
+    user ? 'A new branch on your personal mindmap' : EXPANSION_SITE_PRESETS[0].subtitle
+  );
+  const [plotRadius, setPlotRadius] = useState<number>(6.2);
   const [paletteId, setPaletteId] = useState<string>(PLOT_THEME_PALETTES[0].id);
-  const [autoBridgeTo, setAutoBridgeTo] = useState<string>('grove');
+  const [autoBridgeTo, setAutoBridgeTo] = useState<string>(user ? 'starter-plot' : 'grove');
   const [newBridgeStyle, setNewBridgeStyle] = useState<BridgeStyle>('stone');
 
-  const allAnchors = useMemo(() => getAllPlotAnchors(customPlots), [customPlots]);
-  const [fromPlotId, setFromPlotId] = useState<string>('quiet-gardens');
-  const [toPlotId, setToPlotId] = useState<string>('grove');
+  const allAnchors = useMemo(
+    () =>
+      isPersonalMindmap
+        ? getPersonalPlotAnchors(starterPlot, customPlots)
+        : getAllPlotAnchors(customPlots),
+    [isPersonalMindmap, starterPlot, customPlots]
+  );
+  const [fromPlotId, setFromPlotId] = useState<string>(
+    isPersonalMindmap ? starterPlot.id : 'quiet-gardens'
+  );
+  const [toPlotId, setToPlotId] = useState<string>(
+    isPersonalMindmap ? starterPlot.id : 'grove'
+  );
   const [connectStyle, setConnectStyle] = useState<BridgeStyle>('stone');
   const [notice, setNotice] = useState<string | null>(null);
+
+  const effectiveFromId = allAnchors.some((a) => a.id === fromPlotId)
+    ? fromPlotId
+    : allAnchors[0]?.id ?? '';
+  const effectiveToId = allAnchors.some((a) => a.id === toPlotId)
+    ? toPlotId
+    : allAnchors[allAnchors.length > 1 ? 1 : 0]?.id ?? '';
+  const effectiveAutoBridgeTo =
+    autoBridgeTo === 'none' || allAnchors.some((a) => a.id === autoBridgeTo)
+      ? autoBridgeTo
+      : allAnchors[0]?.id ?? 'none';
 
   const handleSelectPreset = (siteId: string) => {
     setSelectedSiteId(siteId);
@@ -52,16 +85,37 @@ export const PlotsAndBridgesModal: React.FC = () => {
       setPlotName(found.defaultName);
       setPlotSubtitle(found.subtitle);
       const hasDefaultTarget = allAnchors.some((a) => a.id === found.defaultBridgeTo);
-      setAutoBridgeTo(hasDefaultTarget ? found.defaultBridgeTo : 'quiet-gardens');
+      setAutoBridgeTo(hasDefaultTarget ? found.defaultBridgeTo : allAnchors[0]?.id ?? 'none');
     }
   };
 
   const handleCreatePlot = (e: React.FormEvent) => {
     e.preventDefault();
-    const preset = EXPANSION_SITE_PRESETS.find((s) => s.id === selectedSiteId);
     const palette =
       PLOT_THEME_PALETTES.find((p) => p.id === paletteId) ?? PLOT_THEME_PALETTES[0];
 
+    if (isPersonalMindmap) {
+      const pos = suggestNextMindmapPlotPosition(starterPlot, customPlots);
+      const created = createCustomPlot({
+        name: plotName,
+        subtitle: plotSubtitle,
+        centerX: pos.centerX,
+        centerZ: pos.centerZ,
+        radius: plotRadius,
+        accentColor: palette.accent,
+        lightColor: palette.light,
+        autoBridgeTo: effectiveAutoBridgeTo === 'none' ? undefined : effectiveAutoBridgeTo,
+        bridgeStyle: newBridgeStyle,
+      });
+
+      setNotice(`"${created.name}" joined your mindmap canvas.`);
+      setFromPlotId(starterPlot.id);
+      setToPlotId(created.id);
+      setPlotName(`Mindmap Plot ${customPlots.length + 2}`);
+      return;
+    }
+
+    const preset = EXPANSION_SITE_PRESETS.find((s) => s.id === selectedSiteId);
     const centerX = preset
       ? preset.centerX
       : Number((Math.cos(customPlots.length * 1.1) * 32).toFixed(1));
@@ -76,13 +130,13 @@ export const PlotsAndBridgesModal: React.FC = () => {
       radius: preset?.radius ?? 5.6,
       accentColor: palette.accent,
       lightColor: palette.light,
-      autoBridgeTo: autoBridgeTo === 'none' ? undefined : autoBridgeTo,
+      autoBridgeTo: effectiveAutoBridgeTo === 'none' ? undefined : effectiveAutoBridgeTo,
       bridgeStyle: newBridgeStyle,
     });
 
     setNotice(`"${created.name}" rose from the harbor water.`);
     setFromPlotId(created.id);
-    setToPlotId(autoBridgeTo === 'none' ? 'grove' : autoBridgeTo);
+    setToPlotId(effectiveAutoBridgeTo === 'none' ? 'grove' : effectiveAutoBridgeTo);
 
     const nextFree = availablePresets.find((s) => s.id !== created.id);
     if (nextFree) {
@@ -94,17 +148,17 @@ export const PlotsAndBridgesModal: React.FC = () => {
 
   const handleBuildBridge = (e: React.FormEvent) => {
     e.preventDefault();
-    if (fromPlotId === toPlotId) {
+    if (effectiveFromId === effectiveToId) {
       setNotice('Please choose two different plots to connect.');
       return;
     }
-    const created = connectPlotsWithBridge(fromPlotId, toPlotId, connectStyle);
+    const created = connectPlotsWithBridge(effectiveFromId, effectiveToId, connectStyle);
     if (!created) {
       setNotice('Select valid plots to span an arched bridge.');
       return;
     }
-    const nameA = allAnchors.find((a) => a.id === fromPlotId)?.name ?? fromPlotId;
-    const nameB = allAnchors.find((a) => a.id === toPlotId)?.name ?? toPlotId;
+    const nameA = allAnchors.find((a) => a.id === effectiveFromId)?.name ?? effectiveFromId;
+    const nameB = allAnchors.find((a) => a.id === effectiveToId)?.name ?? effectiveToId;
     setNotice(`Built a bridge connecting ${nameA} and ${nameB}.`);
   };
 
@@ -190,45 +244,76 @@ export const PlotsAndBridgesModal: React.FC = () => {
 
               {tab === 'plot' ? (
                 <form onSubmit={handleCreatePlot} className="space-y-4">
-                  <div className="space-y-2">
-                    <label
-                      htmlFor="expansion-site-select"
-                      className="block font-ui-label text-xs text-muted-blue"
-                    >
-                      Waterfront Expansion Site
-                    </label>
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                      {EXPANSION_SITE_PRESETS.map((site) => {
-                        const alreadyPlaced = customPlots.some((p) => p.id === site.id);
-                        const selected = selectedSiteId === site.id;
-                        return (
-                          <button
-                            key={site.id}
-                            type="button"
-                            disabled={alreadyPlaced}
-                            onClick={() => handleSelectPreset(site.id)}
-                            className={`rounded-xl border px-3 py-2.5 text-left transition ${
-                              alreadyPlaced
-                                ? 'border-muted-blue/15 bg-midnight/30 opacity-45 cursor-not-allowed'
-                                : selected
-                                  ? 'border-gold bg-gold/16 text-cream'
-                                  : 'border-muted-blue/25 bg-midnight/50 text-cream/85 hover:border-gold/45'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-ui-label text-xs font-medium">
-                                {site.defaultName}
-                              </span>
-                              {alreadyPlaced && (
-                                <span className="font-ui-label text-[10px] text-gold">Built</span>
-                              )}
-                            </div>
-                            <p className="mt-0.5 text-[11px] text-muted-blue">{site.subtitle}</p>
-                          </button>
-                        );
-                      })}
+                  {isPersonalMindmap ? (
+                    <div className="rounded-xl border border-gold/25 bg-midnight/60 p-3.5 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="starter-plot-name"
+                          className="font-ui-label text-[11px] uppercase tracking-wider text-gold"
+                        >
+                          Starting Plot Name
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPlotsModalOpen(false);
+                            setCustomizerOpen(true);
+                          }}
+                          className="font-ui-label text-[11px] text-gold hover:underline"
+                        >
+                          Add elements / Clear plot →
+                        </button>
+                      </div>
+                      <input
+                        id="starter-plot-name"
+                        type="text"
+                        maxLength={48}
+                        value={starterPlot.name}
+                        onChange={(e) => renameStarterPlot({ name: e.target.value })}
+                        className="w-full rounded-lg border border-gold/25 bg-midnight/85 px-3 py-1.5 text-xs text-cream"
+                      />
                     </div>
-                  </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <label
+                        htmlFor="expansion-site-select"
+                        className="block font-ui-label text-xs text-muted-blue"
+                      >
+                        Waterfront Expansion Site
+                      </label>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {EXPANSION_SITE_PRESETS.map((site) => {
+                          const alreadyPlaced = customPlots.some((p) => p.id === site.id);
+                          const selected = selectedSiteId === site.id;
+                          return (
+                            <button
+                              key={site.id}
+                              type="button"
+                              disabled={alreadyPlaced}
+                              onClick={() => handleSelectPreset(site.id)}
+                              className={`rounded-xl border px-3 py-2.5 text-left transition ${
+                                alreadyPlaced
+                                  ? 'border-muted-blue/15 bg-midnight/30 opacity-45 cursor-not-allowed'
+                                  : selected
+                                    ? 'border-gold bg-gold/16 text-cream'
+                                    : 'border-muted-blue/25 bg-midnight/50 text-cream/85 hover:border-gold/45'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-ui-label text-xs font-medium">
+                                  {site.defaultName}
+                                </span>
+                                {alreadyPlaced && (
+                                  <span className="font-ui-label text-[10px] text-gold">Built</span>
+                                )}
+                              </div>
+                              <p className="mt-0.5 text-[11px] text-muted-blue">{site.subtitle}</p>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
 
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div>
@@ -281,7 +366,7 @@ export const PlotsAndBridgesModal: React.FC = () => {
                       </label>
                       <select
                         id="auto-bridge-select"
-                        value={autoBridgeTo}
+                        value={effectiveAutoBridgeTo}
                         onChange={(e) => setAutoBridgeTo(e.target.value)}
                         className="mt-1 w-full rounded-xl border border-gold/25 bg-midnight/80 px-3 py-2 text-xs text-cream"
                       >
@@ -312,13 +397,36 @@ export const PlotsAndBridgesModal: React.FC = () => {
                     </div>
                   </div>
 
+                  {isPersonalMindmap && (
+                    <div>
+                      <label
+                        htmlFor="new-plot-size"
+                        className="block font-ui-label text-xs text-muted-blue"
+                      >
+                        Plot Size
+                      </label>
+                      <select
+                        id="new-plot-size"
+                        value={String(plotRadius)}
+                        onChange={(e) => setPlotRadius(Number(e.target.value))}
+                        className="mt-1 w-full rounded-xl border border-gold/25 bg-midnight/80 px-3 py-2 text-xs text-cream"
+                      >
+                        <option value="5.2">Compact Plot</option>
+                        <option value="6.2">Standard Plot</option>
+                        <option value="8.0">Spacious Plaza Plot</option>
+                      </select>
+                    </div>
+                  )}
+
                   <div className="flex justify-end pt-1">
                     <button
                       type="submit"
                       className="inline-flex min-h-10 items-center gap-2 rounded-full border border-gold/60 bg-gold/20 px-5 py-2 font-ui-label text-xs font-medium text-cream hover:bg-gold/30"
                     >
                       <Sparkles className="h-3.5 w-3.5 text-gold" />
-                      <span>Create Waterfront Plot</span>
+                      <span>
+                        {isPersonalMindmap ? 'Create Mindmap Plot' : 'Create Waterfront Plot'}
+                      </span>
                     </button>
                   </div>
 
@@ -368,9 +476,9 @@ export const PlotsAndBridgesModal: React.FC = () => {
               ) : (
                 <form onSubmit={handleBuildBridge} className="space-y-4">
                   <p className="text-xs leading-relaxed text-muted-blue">
-                    All {BASE_CITY_BRIDGES.length} neighborhood stone bridges connect the main
-                    districts, Memory Plaza, and The Grove. Span additional arched bridges between
-                    any two plots below—walkers and cyclists will begin crossing right away.
+                    {isPersonalMindmap
+                      ? 'Connect any two plots in your mindmap with an arched bridge. Dragging a plot later stretches connected bridges automatically.'
+                      : `All ${BASE_CITY_BRIDGES.length} neighborhood stone bridges connect the main districts, Memory Plaza, and The Grove. Span additional arched bridges between any two plots below—walkers and cyclists will begin crossing right away.`}
                   </p>
 
                   <div className="grid gap-3 sm:grid-cols-2">
@@ -383,7 +491,7 @@ export const PlotsAndBridgesModal: React.FC = () => {
                       </label>
                       <select
                         id="bridge-from-plot"
-                        value={fromPlotId}
+                        value={effectiveFromId}
                         onChange={(e) => setFromPlotId(e.target.value)}
                         className="mt-1 w-full rounded-xl border border-gold/25 bg-midnight/80 px-3 py-2 text-xs text-cream"
                       >
@@ -403,7 +511,7 @@ export const PlotsAndBridgesModal: React.FC = () => {
                       </label>
                       <select
                         id="bridge-to-plot"
-                        value={toPlotId}
+                        value={effectiveToId}
                         onChange={(e) => setToPlotId(e.target.value)}
                         className="mt-1 w-full rounded-xl border border-gold/25 bg-midnight/80 px-3 py-2 text-xs text-cream"
                       >

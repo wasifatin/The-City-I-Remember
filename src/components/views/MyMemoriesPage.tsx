@@ -44,6 +44,7 @@ export const MyMemoriesPage: React.FC = () => {
     navigate,
     user,
     openAuthModal,
+    updateDisplayName,
     signOut,
     savedIds,
     openCreateWizard,
@@ -59,6 +60,10 @@ export const MyMemoriesPage: React.FC = () => {
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
   const [confirmAccountDelete, setConfirmAccountDelete] = useState(false);
   const [treePublicBusy, setTreePublicBusy] = useState(false);
+  const [editingNickname, setEditingNickname] = useState(false);
+  const [nicknameDraft, setNicknameDraft] = useState('');
+  const [nicknameBusy, setNicknameBusy] = useState(false);
+  const [nicknameError, setNicknameError] = useState<string | null>(null);
 
   const myMemoriesQuery = useMyMemoriesQuery(user?.id ?? null);
   const notificationsQuery = useNotificationsQuery(user?.id ?? null);
@@ -203,9 +208,87 @@ export const MyMemoriesPage: React.FC = () => {
         {/* Header */}
         <header className="flex flex-wrap items-end justify-between gap-4 border-b border-gold/20 pb-6">
           <div>
-            <p className="font-ui-label text-[11px] tracking-[0.2em] uppercase text-gold">
-              {user.username}
-            </p>
+            {editingNickname ? (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const clean = nicknameDraft.trim();
+                  if (!clean) {
+                    setNicknameError('Enter a nickname first.');
+                    return;
+                  }
+                  setNicknameBusy(true);
+                  setNicknameError(null);
+                  try {
+                    await updateDisplayName(clean);
+                    setEditingNickname(false);
+                  } catch (err) {
+                    setNicknameError(err instanceof Error ? err.message : 'Unable to save nickname.');
+                  } finally {
+                    setNicknameBusy(false);
+                  }
+                }}
+                className="flex flex-wrap items-center gap-2"
+              >
+                <label htmlFor="profile-nickname-input" className="sr-only">
+                  Nickname
+                </label>
+                <input
+                  id="profile-nickname-input"
+                  type="text"
+                  autoFocus
+                  maxLength={48}
+                  value={nicknameDraft}
+                  onChange={(e) => {
+                    setNicknameDraft(e.target.value);
+                    setNicknameError(null);
+                  }}
+                  placeholder="Your nickname"
+                  className="rounded-lg border border-gold/35 bg-midnight/85 px-3 py-1 text-xs text-cream"
+                />
+                <button
+                  type="submit"
+                  disabled={nicknameBusy}
+                  className="rounded-full border border-gold/55 bg-gold/20 px-3 py-1 font-ui-label text-[11px] text-cream hover:bg-gold/30 disabled:opacity-50"
+                >
+                  {nicknameBusy ? 'Saving…' : 'Save'}
+                </button>
+                <button
+                  type="button"
+                  disabled={nicknameBusy}
+                  onClick={() => {
+                    setEditingNickname(false);
+                    setNicknameError(null);
+                  }}
+                  className="px-2 py-1 font-ui-label text-[11px] text-muted-blue hover:text-cream"
+                >
+                  Cancel
+                </button>
+                {nicknameError && (
+                  <p role="alert" className="w-full text-[11px] text-gold">
+                    {nicknameError}
+                  </p>
+                )}
+              </form>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="font-ui-label text-[11px] tracking-[0.2em] uppercase text-gold">
+                  {user.username}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNicknameDraft(user.username);
+                    setNicknameError(null);
+                    setEditingNickname(true);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full border border-gold/25 px-2.5 py-0.5 font-ui-label text-[10px] text-muted-blue transition hover:border-gold/50 hover:text-cream"
+                >
+                  <Edit3 className="h-2.5 w-2.5 text-gold" />
+                  <span>Edit nickname</span>
+                </button>
+              </div>
+            )}
             <h1 className="mt-1 font-serif-editorial text-4xl font-normal text-cream sm:text-5xl">
               Your corner of the city
             </h1>

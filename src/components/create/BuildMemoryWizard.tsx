@@ -103,14 +103,22 @@ const CATEGORY_ICONS: Record<MemoryCategory, React.ReactNode> = {
 
 export const BuildMemoryWizard: React.FC = () => {
   const {
+    user,
     createWizardOpen,
     closeCreateWizard,
-    user,
     districts,
+    starterPlot,
+    customPlots,
     beginBuildingRise,
     isNewUserOnboarding,
     buildings,
   } = useCity();
+
+  const personalAnchors = useMemo(
+    () => (user ? [starterPlot, ...customPlots] : []),
+    [user, starterPlot, customPlots]
+  );
+  const [targetPlotId, setTargetPlotId] = useState<string>('starter-plot');
 
   const reducedMotion = useReducedMotionPreference();
 
@@ -334,7 +342,7 @@ export const BuildMemoryWizard: React.FC = () => {
         typeof crypto !== 'undefined' && crypto.randomUUID
           ? crypto.randomUUID()
           : `mem-${Date.now()}`;
-      beginBuildingRise(result);
+      beginBuildingRise(result, user ? targetPlotId : undefined);
     } catch (err) {
       setSubmitError(
         err instanceof Error
@@ -882,30 +890,57 @@ export const BuildMemoryWizard: React.FC = () => {
                     })}
                   </div>
 
-                  <div>
-                    <label
-                      htmlFor="memory-district-select"
-                      className="block font-ui-label text-xs text-muted-blue"
-                    >
-                      District neighborhood
-                    </label>
-                    <select
-                      id="memory-district-select"
-                      value={draft.districtId}
-                      onChange={(e) =>
-                        setDraft((p) => ({ ...p, districtId: e.target.value as DistrictId }))
-                      }
-                      className="mt-1.5 w-full rounded-xl border border-gold/25 bg-midnight/75 px-3.5 py-2.5 text-xs text-cream"
-                    >
-                      {districts
-                        .filter((d) => d.id !== 'grove')
-                        .map((d) => (
-                          <option key={d.id} value={d.id}>
-                            {d.name} — {d.visualTheme.subtitle}
+                  {user ? (
+                    <div>
+                      <label
+                        htmlFor="memory-plot-select"
+                        className="block font-ui-label text-xs text-muted-blue"
+                      >
+                        Mindmap Plot &amp; Chapter Theme
+                      </label>
+                      <select
+                        id="memory-plot-select"
+                        value={
+                          personalAnchors.some((p) => p.id === targetPlotId)
+                            ? targetPlotId
+                            : starterPlot.id
+                        }
+                        onChange={(e) => setTargetPlotId(e.target.value)}
+                        className="mt-1.5 w-full rounded-xl border border-gold/25 bg-midnight/75 px-3.5 py-2.5 text-xs text-cream"
+                      >
+                        {personalAnchors.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
                           </option>
                         ))}
-                    </select>
-                  </div>
+                      </select>
+                    </div>
+                  ) : (
+                    <div>
+                      <label
+                        htmlFor="memory-district-select"
+                        className="block font-ui-label text-xs text-muted-blue"
+                      >
+                        District neighborhood
+                      </label>
+                      <select
+                        id="memory-district-select"
+                        value={draft.districtId}
+                        onChange={(e) =>
+                          setDraft((p) => ({ ...p, districtId: e.target.value as DistrictId }))
+                        }
+                        className="mt-1.5 w-full rounded-xl border border-gold/25 bg-midnight/75 px-3.5 py-2.5 text-xs text-cream"
+                      >
+                        {districts
+                          .filter((d) => d.id !== 'grove')
+                          .map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {d.name} — {d.visualTheme.subtitle}
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
               )}
 

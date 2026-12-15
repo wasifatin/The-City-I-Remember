@@ -293,13 +293,22 @@ test.describe('The City I Remember — End-to-End Core Journeys', () => {
     await page.getByRole('button', { name: /Continue with Google/i }).click();
     await expect(page.getByRole('button', { name: /dhaka\.diary/i })).toBeVisible();
 
-    // New user gets continuous Aria onboarding on their blank personal city map
+    // New user starts on a single blank starter plot with continuous Aria onboarding
     const ariaDialog = page.getByRole('dialog', { name: /Aria, your city guide/i });
     await expect(ariaDialog).toBeVisible({ timeout: 5000 });
-    await expect(ariaDialog.getByRole('heading', { name: /Welcome to your blank city/i })).toBeVisible();
+    await expect(ariaDialog.getByRole('heading', { name: /Welcome to your blank plot/i })).toBeVisible();
     await ariaDialog.getByPlaceholder(/Ask Aria/i).fill('Why is my map blank?');
     await ariaDialog.getByRole('button', { name: /Send question to Aria/i }).click();
     await expect(ariaDialog.getByText(/starts intentionally blank/i)).toBeVisible();
+    await ariaDialog.getByRole('button', { name: /Close the guide/i }).click();
+
+    // Verify signed-in sidebar starts with single blank plot mindmap (Origin Plot) & edit nickname works
+    await expect(page.getByText(/Your Mindmap/i)).toBeVisible();
+    await page.getByRole('button', { name: /dhaka\.diary/i }).click();
+    await page.getByRole('button', { name: /Edit display name/i }).click();
+    await page.getByLabel('Nickname').fill('Dhaka Chronicler');
+    await page.getByRole('button', { name: /^Save$/i }).click();
+    await expect(page.getByRole('button', { name: /Dhaka Chronicler/i })).toBeVisible();
 
     // Signed-in new user starts blank in Discover -> Featured, while Every element retains showcase spots
     await page.locator('header').getByRole('button', { name: /^Discover$/i }).click();
@@ -354,15 +363,25 @@ test.describe('The City I Remember — End-to-End Core Journeys', () => {
     await expect(page.getByText('Cultural Memorial (Shaheed Minar)')).toBeVisible();
     await page.getByRole('button', { name: /Close memory builder/i }).click();
 
-    // Create a new waterfront plot & connect plots with an arched bridge
+    // Create a new mindmap plot, connect with Origin Plot bridge, customize/drag elements, and clear whole plot
     await page.getByRole('button', { name: /Plots & Bridges/i }).first().click();
     await expect(page.getByText(/New Plots & Connecting Bridges/i)).toBeVisible();
-    await page.getByRole('button', { name: /Create Waterfront Plot/i }).click();
-    await expect(page.getByText(/rose from the harbor water/i)).toBeVisible();
+    await page.getByRole('button', { name: /Create Mindmap Plot/i }).click();
+    await expect(page.getByText(/joined your mindmap canvas/i)).toBeVisible();
     await page.getByRole('button', { name: /Connect with Bridge/i }).click();
-    await page.getByLabel('From Plot').selectOption('childhood-lane');
-    await page.getByLabel('To Plot').selectOption('quiet-gardens');
     await page.getByRole('button', { name: /^Build Bridge$/i }).click();
     await expect(page.getByText(/Built a bridge connecting/i)).toBeVisible();
+    await page.getByRole('button', { name: /Close Plots and Bridges dialog/i }).click();
+
+    // Open Customize Plot panel -> add tree element -> toggle drag mode -> clear whole plot back to 1 plot
+    await page.getByRole('button', { name: /Customize/i }).first().click();
+    const customizer = page.getByRole('dialog', { name: /Customize Plot/i });
+    await expect(customizer).toBeVisible();
+    await customizer.getByRole('button', { name: /Emerald Spruce/i }).click();
+    await expect(customizer.getByText(/1 placed · 2 plots/i)).toBeVisible();
+    await customizer.getByRole('button', { name: /Move right/i }).click();
+    await customizer.getByRole('button', { name: /Clear Whole Plot/i }).click();
+    await customizer.getByRole('button', { name: /Clear Elements, Plots & Bridges/i }).click();
+    await expect(customizer.getByText(/0 placed · 1 plot\b/i)).toBeVisible();
   });
 });

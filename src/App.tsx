@@ -59,6 +59,11 @@ const PlotsAndBridgesModal = lazy(() =>
     default: m.PlotsAndBridgesModal,
   }))
 );
+const WorldCustomizerPanel = lazy(() =>
+  import('@/components/experience/WorldCustomizerPanel').then((m) => ({
+    default: m.WorldCustomizerPanel,
+  }))
+);
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -174,6 +179,7 @@ const CityWorkspace: React.FC = () => {
             {route === '/recap' && <AnnualRecapModal />}
             {treeListModalOpen && <TreeListViewModal />}
             {plotsModalOpen && <PlotsAndBridgesModal />}
+            <WorldCustomizerPanel />
             {isLegalRoute && <LegalAndTrustPages />}
           </Suspense>
         </ErrorBoundary>

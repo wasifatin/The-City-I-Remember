@@ -320,13 +320,25 @@ export async function updateProfileDisplayName(
 
   if (isSupabaseConfigured && supabase) {
     if (trimmed) {
-      const { error } = await supabase
+      const { data: updatedRow, error } = await supabase
         .from('profiles')
         .update({ username: trimmed })
-        .eq('id', userId);
+        .eq('id', userId)
+        .select('id')
+        .maybeSingle();
       if (error) throw new Error(error.message);
+      if (!updatedRow) {
+        const { error: insertErr } = await supabase
+          .from('profiles')
+          .insert({ id: userId, username: trimmed, is_admin: false });
+        if (insertErr) throw new Error(insertErr.message);
+      }
     }
-    return getCurrentSessionUser();
+    const refreshed = await getCurrentSessionUser();
+    if (!refreshed) return null;
+    return trimmed
+      ? { ...refreshed, username: trimmed, needsDisplayNamePrompt: false }
+      : { ...refreshed, needsDisplayNamePrompt: false };
   }
 
   const current = readLocalAuth();

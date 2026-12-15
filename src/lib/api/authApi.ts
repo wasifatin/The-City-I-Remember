@@ -33,7 +33,12 @@ export function getEnvOwnerGmail(): string {
   return ((import.meta.env.VITE_OWNER_GMAIL as string | undefined) ?? '').trim().toLowerCase();
 }
 
+export function isCloudMultiUserMode(): boolean {
+  return Boolean(isSupabaseConfigured && supabase && !getEnvOwnerGmail());
+}
+
 export function getLinkedGmail(): string {
+  if (isCloudMultiUserMode()) return '';
   const envGmail = getEnvOwnerGmail();
   if (typeof window === 'undefined') return envGmail;
   try {
@@ -44,6 +49,7 @@ export function getLinkedGmail(): string {
 }
 
 export function isGmailLockedOnly(): boolean {
+  if (isCloudMultiUserMode()) return false;
   if (getEnvOwnerGmail()) return true;
   if (typeof window === 'undefined') return false;
   try {
@@ -171,20 +177,26 @@ export async function startGoogleOAuthSignIn(
   mode: 'oauth' | 'local';
   user?: AuthUser;
 }> {
-  const savedLinked = getLinkedGmail();
   const requested = gmailInput?.trim().toLowerCase();
 
-  if (requested) {
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(requested)) {
-      throw new Error('Please enter a valid Gmail address (for example, yourname@gmail.com).');
-    }
-    assertAllowedGmail(requested);
-    setLinkedGmailLock(requested, Boolean(options?.lockToGmailOnly ?? isGmailLockedOnly()));
+  if (requested && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(requested)) {
+    throw new Error('Please enter a valid Gmail address (for example, yourname@gmail.com).');
   }
 
-  const effectiveEmail = requested || savedLinked || 'traveler@local.city';
-
   if (isSupabaseConfigured && supabase) {
+    if (isCloudMultiUserMode() && typeof window !== 'undefined') {
+      try {
+        window.localStorage.removeItem(LINKED_GMAIL_KEY);
+        window.localStorage.removeItem(LOCKED_GMAIL_ONLY_KEY);
+      } catch {
+        // Ignore storage errors
+      }
+    } else if (requested) {
+      assertAllowedGmail(requested);
+      setLinkedGmailLock(requested, Boolean(options?.lockToGmailOnly ?? isGmailLockedOnly()));
+    }
+
+    const hintEmail = isCloudMultiUserMode() ? requested : requested || getLinkedGmail();
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
@@ -192,15 +204,21 @@ export async function startGoogleOAuthSignIn(
         queryParams: {
           access_type: 'offline',
           prompt: 'select_account',
-          ...(effectiveEmail && effectiveEmail !== 'traveler@local.city'
-            ? { login_hint: effectiveEmail }
-            : {}),
+          ...(hintEmail && hintEmail !== 'traveler@local.city' ? { login_hint: hintEmail } : {}),
         },
       },
     });
     if (error) throw new Error(error.message);
     return { mode: 'oauth' };
   }
+
+  const savedLinked = getLinkedGmail();
+  if (requested) {
+    assertAllowedGmail(requested);
+    setLinkedGmailLock(requested, Boolean(options?.lockToGmailOnly ?? isGmailLockedOnly()));
+  }
+
+  const effectiveEmail = requested || savedLinked || 'traveler@local.city';
 
   const isCustomGmail = effectiveEmail !== 'traveler@local.city';
   const localGoogleUser: AuthUser = {

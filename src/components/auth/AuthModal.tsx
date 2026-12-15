@@ -4,7 +4,9 @@ import { Lock, Mail, Sparkles, X } from 'lucide-react';
 import { TurnstileWidget } from '@/components/security/TurnstileWidget';
 import { useCity } from '@/context/CityContext';
 import {
+  getEnvOwnerGmail,
   getLinkedGmail,
+  isCloudMultiUserMode,
   isGmailLockedOnly,
   sendMagicLinkSignIn,
   startGoogleOAuthSignIn,
@@ -32,6 +34,7 @@ export const AuthModal: React.FC = () => {
   const gmailInputRef = useRef<HTMLInputElement>(null);
   const displayNameInputRef = useRef<HTMLInputElement>(null);
 
+  const showLocalVaultControls = !isCloudMultiUserMode() && (!isSupabaseConfigured || Boolean(getEnvOwnerGmail()));
   const showingNameStep = Boolean(user && user.needsDisplayNamePrompt);
 
   useEffect(() => {
@@ -40,11 +43,16 @@ export const AuthModal: React.FC = () => {
       setMagicLinkSentMessage(null);
       return;
     }
-    setGmailInput((prev) => prev || getLinkedGmail());
-    setLockToGmailOnly(isGmailLockedOnly());
+    if (showLocalVaultControls) {
+      setGmailInput((prev) => prev || getLinkedGmail());
+      setLockToGmailOnly(isGmailLockedOnly());
+    } else {
+      setGmailInput('');
+      setLockToGmailOnly(false);
+    }
     const timer = window.setTimeout(() => {
       if (showingNameStep) displayNameInputRef.current?.focus();
-      else gmailInputRef.current?.focus();
+      else if (showLocalVaultControls) gmailInputRef.current?.focus();
     }, 60);
 
     const onKey = (e: KeyboardEvent) => {
@@ -55,7 +63,7 @@ export const AuthModal: React.FC = () => {
       window.clearTimeout(timer);
       window.removeEventListener('keydown', onKey);
     };
-  }, [authModalOpen, showingNameStep, closeAuthModal]);
+  }, [authModalOpen, showLocalVaultControls, showingNameStep, closeAuthModal]);
 
   const handleMagicLink = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -88,14 +96,14 @@ export const AuthModal: React.FC = () => {
     setErrorMessage(null);
     setIsBusy(true);
     try {
-      const targetGmail = gmailInput.trim();
+      const targetGmail = showLocalVaultControls ? gmailInput.trim() : '';
       if (!isSupabaseConfigured && !targetGmail) {
         setErrorMessage('Enter your Gmail address above so your memories stay saved to it.');
         setIsBusy(false);
         return;
       }
       const res = await startGoogleOAuthSignIn(targetGmail || undefined, {
-        lockToGmailOnly,
+        lockToGmailOnly: showLocalVaultControls ? lockToGmailOnly : false,
       });
       if (res.mode === 'local' && res.user) {
         await completeAuthSignIn(res.user);
@@ -217,8 +225,9 @@ export const AuthModal: React.FC = () => {
                     Come inside. Your story has a place here.
                   </h2>
                   <p className="mt-2 text-xs leading-relaxed text-muted-blue">
-                    Your Gmail stays private and never appears publicly unless you choose. Link
-                    your Gmail to save places, photos, and memories under your account.
+                    {showLocalVaultControls
+                      ? 'Your Gmail stays private and never appears publicly unless you choose. Link your Gmail to save places, photos, and memories under your account.'
+                      : 'Your email stays private and never appears publicly unless you choose. Sign in with your Google account or an email link to save places, photos, and memories under your account.'}
                   </p>
                 </div>
 
@@ -234,45 +243,49 @@ export const AuthModal: React.FC = () => {
                   </div>
                 ) : (
                   <>
-                    {/* Google / Personal Gmail Linking Section */}
+                    {/* Google Sign-In Section (Multi-user account picker in cloud, Gmail Vault locally) */}
                     <form
                       onSubmit={handleGoogleSignIn}
                       className="rounded-2xl border border-gold/30 bg-midnight/60 p-4 space-y-3"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <label
-                          htmlFor="auth-gmail-link"
-                          className="font-ui-label text-xs font-medium text-gold"
-                        >
-                          Link your Gmail account
-                        </label>
-                        {lockToGmailOnly && (
-                          <span className="inline-flex items-center gap-1 font-ui-label text-[10px] text-lavender">
-                            <Lock className="h-3 w-3" />
-                            Private vault locked
-                          </span>
-                        )}
-                      </div>
+                      {showLocalVaultControls && (
+                        <>
+                          <div className="flex items-center justify-between gap-2">
+                            <label
+                              htmlFor="auth-gmail-link"
+                              className="font-ui-label text-xs font-medium text-gold"
+                            >
+                              Link your Gmail account
+                            </label>
+                            {lockToGmailOnly && (
+                              <span className="inline-flex items-center gap-1 font-ui-label text-[10px] text-lavender">
+                                <Lock className="h-3 w-3" />
+                                Private vault locked
+                              </span>
+                            )}
+                          </div>
 
-                      <input
-                        id="auth-gmail-link"
-                        ref={gmailInputRef}
-                        type="email"
-                        value={gmailInput}
-                        onChange={(e) => setGmailInput(e.target.value)}
-                        placeholder="yourname@gmail.com"
-                        className="w-full rounded-xl border border-gold/30 bg-midnight/85 px-4 py-2.5 text-sm text-cream placeholder:text-muted-blue/55"
-                      />
+                          <input
+                            id="auth-gmail-link"
+                            ref={gmailInputRef}
+                            type="email"
+                            value={gmailInput}
+                            onChange={(e) => setGmailInput(e.target.value)}
+                            placeholder="yourname@gmail.com"
+                            className="w-full rounded-xl border border-gold/30 bg-midnight/85 px-4 py-2.5 text-sm text-cream placeholder:text-muted-blue/55"
+                          />
 
-                      <label className="flex cursor-pointer items-center gap-2 text-[11px] text-muted-blue">
-                        <input
-                          type="checkbox"
-                          checked={lockToGmailOnly}
-                          onChange={(e) => setLockToGmailOnly(e.target.checked)}
-                          className="accent-gold"
-                        />
-                        <span>Only allow this Gmail on this browser</span>
-                      </label>
+                          <label className="flex cursor-pointer items-center gap-2 text-[11px] text-muted-blue">
+                            <input
+                              type="checkbox"
+                              checked={lockToGmailOnly}
+                              onChange={(e) => setLockToGmailOnly(e.target.checked)}
+                              className="accent-gold"
+                            />
+                            <span>Only allow this Gmail on this browser</span>
+                          </label>
+                        </>
+                      )}
 
                       <button
                         type="submit"

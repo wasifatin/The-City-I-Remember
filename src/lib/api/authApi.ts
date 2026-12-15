@@ -5,6 +5,87 @@ import type { AuthUser } from '@/lib/api/types';
 const LOCAL_AUTH_KEY = 'city_local_auth_v3';
 const LINKED_GMAIL_KEY = 'city_linked_owner_gmail_v1';
 const LOCKED_GMAIL_ONLY_KEY = 'city_locked_owner_gmail_only_v1';
+const AUTH_REDIRECT_PENDING_KEY = 'city_auth_redirect_pending_v1';
+
+export function getCleanOAuthRedirectUrl(): string {
+  if (typeof window === 'undefined') return '/';
+  return `${window.location.origin}/`;
+}
+
+export function markOAuthRedirectPending() {
+  if (typeof window === 'undefined') return;
+  try {
+    if (typeof window.sessionStorage?.setItem === 'function') {
+      window.sessionStorage.setItem(AUTH_REDIRECT_PENDING_KEY, '1');
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function consumeOAuthRedirectPending(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (typeof window.sessionStorage?.getItem !== 'function') return false;
+    const pending = window.sessionStorage.getItem(AUTH_REDIRECT_PENDING_KEY) === '1';
+    if (pending) window.sessionStorage.removeItem(AUTH_REDIRECT_PENDING_KEY);
+    return pending;
+  } catch {
+    return false;
+  }
+}
+
+export interface SessionUserLike {
+  id: string;
+  email?: string | null;
+  user_metadata?: Record<string, unknown> | null;
+}
+
+export interface ProfileRowLike {
+  username?: string | null;
+  avatar_url?: string | null;
+  is_admin?: boolean | null;
+  is_blocked?: boolean | null;
+}
+
+export function buildSessionAuthUser(
+  authUser: SessionUserLike,
+  profile?: ProfileRowLike | null
+): AuthUser | null {
+  const email = (authUser.email ?? '').trim();
+  const sessionEmail = email.toLowerCase();
+  const locked = getEnvOwnerGmail();
+  if (locked && sessionEmail !== locked) {
+    return null;
+  }
+
+  const meta = authUser.user_metadata ?? {};
+  const metaName = [meta.full_name, meta.name, meta.username]
+    .find((v): v is string => typeof v === 'string' && v.trim().length > 0)
+    ?.trim();
+  const emailPrefix = email ? email.split('@')[0] : '';
+  const profileName =
+    typeof profile?.username === 'string' && profile.username.trim().length > 0
+      ? profile.username.trim()
+      : null;
+
+  const fallbackName = metaName || emailPrefix || `Resident ${authUser.id.slice(0, 6)}`;
+  const username = profileName ?? fallbackName;
+
+  return {
+    id: authUser.id,
+    email,
+    username,
+    avatarUrl:
+      (typeof profile?.avatar_url === 'string' && profile.avatar_url) ||
+      (typeof meta.avatar_url === 'string' ? meta.avatar_url : undefined),
+    isAdmin: Boolean(profile?.is_admin) || isEnvAdminEmail(email),
+    isBlocked: Boolean(profile?.is_blocked),
+    needsDisplayNamePrompt: profileName
+      ? profileName.startsWith('Resident ')
+      : !metaName && !emailPrefix,
+  };
+}
 
 function readLocalAuth(): AuthUser | null {
   if (typeof window === 'undefined') return null;
@@ -96,37 +177,34 @@ function isEnvAdminEmail(email: string | undefined): boolean {
   return list.includes(email.toLowerCase());
 }
 
-export async function getCurrentSessionUser(): Promise<AuthUser | null> {
-  if (isSupabaseConfigured && supabase) {
-    const { data } = await supabase.auth.getSession();
-    const authUser = data.session?.user;
-    if (!authUser) return null;
+export async function hydrateSessionUser(authUser: SessionUserLike): Promise<AuthUser | null> {
+  if (!isSupabaseConfigured || !supabase) return readLocalAuth();
 
-    const sessionEmail = (authUser.email ?? '').trim().toLowerCase();
-    const locked = getEnvOwnerGmail();
-    if (locked && sessionEmail !== locked) {
-      await supabase.auth.signOut().catch(() => undefined);
-      return null;
-    }
+  const immediateCheck = buildSessionAuthUser(authUser);
+  if (!immediateCheck) {
+    await supabase.auth.signOut().catch(() => undefined);
+    return null;
+  }
 
+  try {
     const { data: profile } = await supabase
       .from('profiles')
       .select('username, avatar_url, is_admin, is_blocked')
       .eq('id', authUser.id)
       .maybeSingle();
 
-    const fallbackName = `Resident ${authUser.id.slice(0, 6)}`;
-    const username = (profile?.username as string | null) ?? fallbackName;
+    return buildSessionAuthUser(authUser, profile as ProfileRowLike | null);
+  } catch {
+    return immediateCheck;
+  }
+}
 
-    return {
-      id: authUser.id,
-      email: authUser.email ?? '',
-      username,
-      avatarUrl: (profile?.avatar_url as string | null) ?? undefined,
-      isAdmin: Boolean(profile?.is_admin) || isEnvAdminEmail(authUser.email),
-      isBlocked: Boolean(profile?.is_blocked),
-      needsDisplayNamePrompt: username.startsWith('Resident '),
-    };
+export async function getCurrentSessionUser(): Promise<AuthUser | null> {
+  if (isSupabaseConfigured && supabase) {
+    const { data } = await supabase.auth.getSession();
+    const authUser = data.session?.user;
+    if (!authUser) return null;
+    return hydrateSessionUser(authUser);
   }
 
   return readLocalAuth();
@@ -144,9 +222,10 @@ export async function sendMagicLinkSignIn(email: string): Promise<{
   assertAllowedGmail(cleanEmail);
 
   if (isSupabaseConfigured && supabase) {
+    markOAuthRedirectPending();
     const { error } = await supabase.auth.signInWithOtp({
       email: cleanEmail,
-      options: { emailRedirectTo: window.location.href },
+      options: { emailRedirectTo: getCleanOAuthRedirectUrl() },
     });
     if (error) throw new Error(error.message);
     return {
@@ -197,10 +276,11 @@ export async function startGoogleOAuthSignIn(
     }
 
     const hintEmail = isCloudMultiUserMode() ? requested : requested || getLinkedGmail();
+    markOAuthRedirectPending();
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
-        redirectTo: window.location.href,
+        redirectTo: getCleanOAuthRedirectUrl(),
         queryParams: {
           access_type: 'offline',
           prompt: 'select_account',

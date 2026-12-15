@@ -30,6 +30,8 @@ vi.mock('@/context/CityContext', () => ({
 
 import { AuthModal } from '@/components/auth/AuthModal';
 import {
+  buildSessionAuthUser,
+  consumeOAuthRedirectPending,
   getLinkedGmail,
   isCloudMultiUserMode,
   isGmailLockedOnly,
@@ -103,5 +105,27 @@ describe('Cloud multi-user Google sign-in', () => {
       expect(signInWithOAuthMock).toHaveBeenCalledTimes(1);
     });
     expect(signInWithOAuthMock.mock.calls[0][0].options.queryParams.login_hint).toBeUndefined();
+  });
+
+  it('uses clean origin redirectTo even when window.location has stale OAuth errors and builds immediate session user', async () => {
+    window.history.replaceState(
+      {},
+      '',
+      '/?error=server_error&error_description=Database+error+saving+new+user#error=server_error'
+    );
+
+    await startGoogleOAuthSignIn();
+    expect(signInWithOAuthMock).toHaveBeenCalledTimes(1);
+    expect(signInWithOAuthMock.mock.calls[0][0].options.redirectTo).toBe(`${window.location.origin}/`);
+    expect(consumeOAuthRedirectPending()).toBe(true);
+    expect(consumeOAuthRedirectPending()).toBe(false);
+
+    const immediate = buildSessionAuthUser({
+      id: '11111111-1111-4111-8111-111111111111',
+      email: 'someone@gmail.com',
+      user_metadata: { full_name: 'Fatin Sharhad' },
+    });
+    expect(immediate?.username).toBe('Fatin Sharhad');
+    expect(immediate?.needsDisplayNamePrompt).toBe(false);
   });
 });

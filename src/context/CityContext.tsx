@@ -24,7 +24,10 @@ import { ambientAudio, type MusicTrack } from '@/lib/ambientAudio';
 import { trackCityEvent } from '@/lib/analytics';
 import { detectWebGLSupport } from '@/lib/webglSupport';
 import {
+  buildSessionAuthUser,
+  consumeOAuthRedirectPending,
   getCurrentSessionUser,
+  hydrateSessionUser,
   signOutSession,
   updateProfileDisplayName,
 } from '@/lib/api/authApi';
@@ -118,6 +121,44 @@ const DEFAULT_SEARCH_FILTERS: SearchFilters = {
   sort: 'newest',
 };
 
+function hasAuthCallbackInUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  const search = window.location.search;
+  const hash = window.location.hash;
+  return (
+    hash.includes('access_token=') ||
+    hash.includes('refresh_token=') ||
+    search.includes('code=')
+  );
+}
+
+function clearAuthCallbackFromUrl() {
+  if (typeof window === 'undefined' || typeof window.history?.replaceState !== 'function') return;
+  try {
+    const url = new URL(window.location.href);
+    let changed = false;
+    for (const k of ['code', 'error', 'error_code', 'error_description', 'sb']) {
+      if (url.searchParams.has(k)) {
+        url.searchParams.delete(k);
+        changed = true;
+      }
+    }
+    const cleanHash =
+      url.hash.includes('access_token=') ||
+      url.hash.includes('refresh_token=') ||
+      url.hash.includes('error=')
+        ? ''
+        : url.hash;
+    if (cleanHash !== url.hash) changed = true;
+    if (changed) {
+      const qs = url.searchParams.toString();
+      window.history.replaceState({}, '', `${url.pathname}${qs ? `?${qs}` : ''}${cleanHash}`);
+    }
+  } catch {
+    // Ignore history cleanup errors
+  }
+}
+
 function readInitialUrlState() {
   if (typeof window === 'undefined') {
     return {
@@ -127,10 +168,26 @@ function readInitialUrlState() {
       recapOverride: null as { year: number; force: boolean } | null,
       tMin: null as number | null,
       tMax: null as number | null,
+      authError: null as string | null,
+      hadAuthCallback: false,
     };
   }
   const url = new URL(window.location.href);
   const p = url.searchParams;
+  const hadAuthCallback = hasAuthCallbackInUrl();
+  let authError: string | null = null;
+  if (!hadAuthCallback) {
+    const hashParams = new URLSearchParams(url.hash.replace(/^#/, ''));
+    const rawErr =
+      p.get('error_description') ||
+      hashParams.get('error_description') ||
+      p.get('error') ||
+      hashParams.get('error');
+    if (rawErr) {
+      authError = rawErr.replace(/\+/g, ' ');
+      clearAuthCallbackFromUrl();
+    }
+  }
   const route = normalizeRoute(url.pathname);
   const pathMemoryId = url.pathname.startsWith('/memory/')
     ? decodeURIComponent(url.pathname.slice('/memory/'.length).replace(/\/+$/, ''))
@@ -161,6 +218,8 @@ function readInitialUrlState() {
     recapOverride: recapYear || forceRecap ? { year: recapYear ?? 2026, force: forceRecap } : null,
     tMin,
     tMax,
+    authError,
+    hadAuthCallback,
   };
 }
 
@@ -189,6 +248,8 @@ interface CityContextValue {
   isNewUserOnboarding: boolean;
   dismissNewUserOnboarding: () => void;
   authModalOpen: boolean;
+  authError?: string | null;
+  clearAuthError?: () => void;
   openAuthModal: (intent?: PendingAuthIntent) => void;
   closeAuthModal: () => void;
   completeAuthSignIn: (signedInUser?: AuthUser) => Promise<void>;
@@ -351,10 +412,17 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
   const [user, setUser] = useState<AuthUser | null>(null);
   const [isAuthLoading, setIsAuthLoading] = useState(true);
-  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState(() => Boolean(initial.authError));
+  const [authError, setAuthError] = useState<string | null>(() => initial.authError);
+  const hadAuthCallbackRef = useRef(initial.hadAuthCallback);
 
   const [enteredCity, setEnteredCity] = useState<boolean>(
-    () => Boolean(initial.memoryId) || initial.route !== '/' || Boolean(initial.recapOverride?.force)
+    () =>
+      Boolean(initial.memoryId) ||
+      initial.route !== '/' ||
+      Boolean(initial.recapOverride?.force) ||
+      Boolean(initial.authError) ||
+      initial.hadAuthCallback
   );
   const [createWizardOpen, setCreateWizardOpen] = useState(false);
   const [risingBuilding, setRisingBuilding] = useState<CityBuilding | null>(null);
@@ -1209,7 +1277,13 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const sessionUser = await getCurrentSessionUser();
         if (mounted) {
           setUser(sessionUser);
-          if (sessionUser) resumePendingIntent(sessionUser);
+          if (sessionUser) {
+            if (consumeOAuthRedirectPending() || hadAuthCallbackRef.current) {
+              setEnteredCity(true);
+              clearAuthCallbackFromUrl();
+            }
+            resumePendingIntent(sessionUser);
+          }
         }
       } finally {
         if (mounted) setIsAuthLoading(false);
@@ -1217,18 +1291,47 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
     })();
 
     if (isSupabaseConfigured && supabase) {
-      const { data: sub } = supabase.auth.onAuthStateChange(async (_event, session) => {
+      // Keep the onAuthStateChange callback synchronous (no awaited getSession / Postgres calls inside GoTrue's lock)
+      const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
         if (!mounted) return;
         if (session?.user) {
-          const freshUser = await getCurrentSessionUser();
-          if (mounted) {
-            setUser(freshUser);
-            if (freshUser && !freshUser.needsDisplayNamePrompt) {
+          const immediateUser = buildSessionAuthUser(session.user);
+          if (!immediateUser) {
+            setUser(null);
+            return;
+          }
+          setUser((prev) => (prev?.id === immediateUser.id ? prev : immediateUser));
+          setAuthError(null);
+          if (event === 'SIGNED_IN' || event === 'INITIAL_SESSION') {
+            if (consumeOAuthRedirectPending() || hadAuthCallbackRef.current) {
+              setEnteredCity(true);
+              clearAuthCallbackFromUrl();
+            }
+            if (!immediateUser.needsDisplayNamePrompt) {
               setAuthModalOpen(false);
-              resumePendingIntent(freshUser);
+              resumePendingIntent(immediateUser);
+            }
+            if (event === 'SIGNED_IN') {
+              void queryClient.invalidateQueries({ queryKey: ['city'] });
             }
           }
-        } else {
+          const authUserSnapshot = session.user;
+          window.setTimeout(() => {
+            if (!mounted) return;
+            void hydrateSessionUser(authUserSnapshot).then((freshUser) => {
+              if (!mounted) return;
+              if (!freshUser) {
+                setUser(null);
+                return;
+              }
+              setUser(freshUser);
+              if (!freshUser.needsDisplayNamePrompt) {
+                setAuthModalOpen(false);
+                resumePendingIntent(freshUser);
+              }
+            });
+          }, 0);
+        } else if (event === 'SIGNED_OUT') {
           setUser(null);
         }
       });
@@ -1241,14 +1344,18 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => {
       mounted = false;
     };
-  }, [resumePendingIntent]);
+  }, [resumePendingIntent, queryClient]);
+
+  const clearAuthError = useCallback(() => setAuthError(null), []);
 
   const openAuthModal = useCallback((intent?: PendingAuthIntent) => {
+    setAuthError(null);
     if (intent) savePendingIntent(intent);
     setAuthModalOpen(true);
   }, []);
 
   const closeAuthModal = useCallback(() => {
+    setAuthError(null);
     setAuthModalOpen(false);
   }, []);
 
@@ -1473,6 +1580,8 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
     isNewUserOnboarding,
     dismissNewUserOnboarding,
     authModalOpen,
+    authError,
+    clearAuthError,
     openAuthModal,
     closeAuthModal,
     completeAuthSignIn,

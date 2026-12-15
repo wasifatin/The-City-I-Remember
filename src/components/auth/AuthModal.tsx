@@ -20,6 +20,8 @@ export const AuthModal: React.FC = () => {
     user,
     completeAuthSignIn,
     updateDisplayName,
+    authError,
+    clearAuthError,
   } = useCity();
 
   const [gmailInput, setGmailInput] = useState(() => getLinkedGmail());
@@ -29,7 +31,9 @@ export const AuthModal: React.FC = () => {
   const [magicLinkSentMessage, setMagicLinkSentMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState(false);
-  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(() =>
+    import.meta.env.VITE_TURNSTILE_SITE_KEY ? null : 'dev-rate-limit-pass'
+  );
 
   const gmailInputRef = useRef<HTMLInputElement>(null);
   const displayNameInputRef = useRef<HTMLInputElement>(null);
@@ -41,6 +45,7 @@ export const AuthModal: React.FC = () => {
     if (!authModalOpen) {
       setErrorMessage(null);
       setMagicLinkSentMessage(null);
+      setIsBusy(false);
       return;
     }
     if (showLocalVaultControls) {
@@ -94,6 +99,7 @@ export const AuthModal: React.FC = () => {
       return;
     }
     setErrorMessage(null);
+    clearAuthError?.();
     setIsBusy(true);
     try {
       const targetGmail = showLocalVaultControls ? gmailInput.trim() : '';
@@ -107,10 +113,10 @@ export const AuthModal: React.FC = () => {
       });
       if (res.mode === 'local' && res.user) {
         await completeAuthSignIn(res.user);
+        setIsBusy(false);
       }
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Unable to connect Google sign-in.');
-    } finally {
       setIsBusy(false);
     }
   };
@@ -336,9 +342,9 @@ export const AuthModal: React.FC = () => {
                   </>
                 )}
 
-                {errorMessage && (
+                {(errorMessage || authError) && (
                   <p role="alert" aria-live="polite" className="text-xs text-gold/95">
-                    {errorMessage}
+                    {errorMessage || authError}
                   </p>
                 )}
 

@@ -1,24 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Volume2, VolumeX, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Send, Volume2, VolumeX, X } from 'lucide-react';
 import { useCity } from '@/context/CityContext';
 import { futureFx, useFutureFx } from '@/lib/futureFx';
+import {
+  ARIA_BLANK_CITY_FAQ,
+  ARIA_DEMO_FAQ,
+  ARIA_DEMO_STEPS,
+  answerAriaQuestion,
+  getBlankCitySteps,
+  type AriaActionId,
+  type AriaAnswer,
+} from '@/lib/ariaAssistant';
 
 const SEEN_KEY = 'city_guide_seen_v1';
-
-interface Step {
-  title: string;
-  text: string;
-  actionLabel?: string;
-  action?: () => void;
-}
-
-const FAQ: Array<{ q: string; a: string }> = [
-  { q: 'How do I add my memory?', a: 'Press the plus button in the navigation, or the Create button. You will choose a category, write your story, pick a building and a privacy level, then watch your building rise.' },
-  { q: 'Who can see my story?', a: 'You decide. Public shows your name, Anonymous shows the story without your identity, and Private is visible only to you.' },
-  { q: 'What are the glowing columns?', a: 'Neon beacons mark featured memories. The taller gold one is today’s Memory of the Day.' },
-  { q: 'Can I pet the animals?', a: 'Yes. Tap a cat, dog, cow or goat to pet it. Tap a pigeon and the whole flock takes off.' },
-  { q: 'How do I take a photo?', a: 'Use the camera button on the left toolbar. It saves a picture of the city to your device.' },
-];
 
 /* A calm, illustrated portrait used until a photo is added at /guide/aria.jpg */
 const PortraitSvg: React.FC = () => (
@@ -89,51 +83,96 @@ const GuideAvatar: React.FC<{ speaking: boolean; size: number }> = ({ speaking, 
 };
 
 export const AriaGuide: React.FC = () => {
-  const { route, enteredCity, createWizardOpen, openCreateWizard, flyToDistrict, listViewOpen } = useCity();
+  const {
+    route,
+    enteredCity,
+    createWizardOpen,
+    openCreateWizard,
+    flyToDistrict,
+    listViewOpen,
+    user,
+    buildings,
+    isLoadingCity,
+    isNewUserOnboarding,
+    dismissNewUserOnboarding,
+    setPlotsModalOpen,
+    justBuiltMemoryId,
+  } = useCity();
   const { guide } = useFutureFx();
   const [stepIndex, setStepIndex] = useState(0);
   const [voice, setVoice] = useState(false);
   const [typed, setTyped] = useState('');
-  const [faqAnswer, setFaqAnswer] = useState<string | null>(null);
+  const [questionInput, setQuestionInput] = useState('');
+  const [customReply, setCustomReply] = useState<AriaAnswer | null>(null);
+  const autoOpenedBlankUserRef = useRef<string | null>(null);
+  const autoCelebratedUserRef = useRef<string | null>(null);
+  const prevUserIdRef = useRef<string | null>(null);
   const reduced = useRef(
     typeof window !== 'undefined' && (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false)
   );
 
-  const steps = useMemo<Step[]>(
-    () => [
-      { title: 'Welcome, I’m Aria', text: 'I’ll show you around The City I Remember. Every building here is a real person’s memory, and there is a place waiting for yours.' },
-      { title: 'Move around', text: 'Drag to pan, scroll or pinch to zoom, and tap any building to read its story. Tap an empty spot to close it.' },
-      {
-        title: 'Six districts',
-        text: 'Childhood, friendship, learning, goodbyes, dreams and quiet moments each have their own district and mood.',
-        actionLabel: 'Show me one',
-        action: () => flyToDistrict('garden-of-bonds'),
-      },
-      {
-        title: 'Share your memory',
-        text: 'Choose a category, write your story, pick a building and decide who can see it. Then watch it rise.',
-        actionLabel: 'Start creating',
-        action: () => openCreateWizard(),
-      },
-      { title: 'Live city', text: 'Weather shifts with the mood of the stories. Use the layers to connect related memories or travel through the years.' },
-      {
-        title: 'Your tools',
-        text: 'On the left: neon effects, Memory of the Day, a guided tour and photo mode.',
-        actionLabel: 'Start the tour',
-        action: () => futureFx.setTour(true),
-      },
-      { title: 'Meet the animals', text: 'Cats, dogs and pigeons roam the town, and cows and goats graze in the Quiet Gardens. Tap one to pet it.' },
-      { title: 'Safe and private', text: 'Public, anonymous or private: you are always in control. If a story troubles you, use the report button and our team will review it.' },
-    ],
-    [flyToDistrict, openCreateWizard]
+  const steps = useMemo(
+    () => (user ? getBlankCitySteps(buildings.length) : ARIA_DEMO_STEPS),
+    [user, buildings.length]
+  );
+
+  const faqList = useMemo(
+    () => (user && isNewUserOnboarding ? ARIA_BLANK_CITY_FAQ : ARIA_DEMO_FAQ),
+    [user, isNewUserOnboarding]
   );
 
   const step = steps[Math.min(stepIndex, steps.length - 1)];
-  const fullText = faqAnswer ?? step.text;
+  const fullText = customReply?.answer ?? step.text;
 
-  // Auto-open once for new visitors after they enter the city.
+  // Reset Aria state cleanly when switching between logged-out demo and a signed-in account.
   useEffect(() => {
-    if (!enteredCity || route !== '/') return undefined;
+    const nextUserId = user?.id ?? null;
+    if (prevUserIdRef.current !== nextUserId) {
+      prevUserIdRef.current = nextUserId;
+      if (!nextUserId) {
+        autoOpenedBlankUserRef.current = null;
+        autoCelebratedUserRef.current = null;
+      }
+      setStepIndex(0);
+      setCustomReply(null);
+      if (nextUserId && !isNewUserOnboarding && !isLoadingCity) {
+        futureFx.setGuide(false);
+      }
+    }
+  }, [user?.id, isNewUserOnboarding, isLoadingCity]);
+
+  // Continuous guidance trigger:
+  // - Logged-out visitor: auto-open once on demo entry (SEEN_KEY).
+  // - New signed-in user (0 stored memories initially): always welcome on their blank map.
+  // - New user after their 1st building rises: celebrate & offer guide completion.
+  // - Returning ("old") user: never auto-open; stays quietly available on demand.
+  useEffect(() => {
+    if (!enteredCity || route !== '/' || isLoadingCity) return undefined;
+
+    if (user?.id) {
+      if (!isNewUserOnboarding) return undefined;
+
+      if (buildings.length === 0 && autoOpenedBlankUserRef.current !== user.id) {
+        autoOpenedBlankUserRef.current = user.id;
+        const timer = window.setTimeout(() => {
+          futureFx.setGuide(true);
+        }, 250);
+        return () => window.clearTimeout(timer);
+      }
+
+      if (buildings.length > 0 && justBuiltMemoryId && autoCelebratedUserRef.current !== user.id) {
+        autoCelebratedUserRef.current = user.id;
+        setStepIndex(0);
+        setCustomReply(null);
+        const timer = window.setTimeout(() => {
+          futureFx.setGuide(true);
+        }, 650);
+        return () => window.clearTimeout(timer);
+      }
+
+      return undefined;
+    }
+
     let seen = false;
     try {
       seen = window.localStorage.getItem(SEEN_KEY) === '1';
@@ -143,18 +182,55 @@ export const AriaGuide: React.FC = () => {
     if (seen) return undefined;
     const timer = window.setTimeout(() => futureFx.setGuide(true), 1500);
     return () => window.clearTimeout(timer);
-  }, [enteredCity, route]);
+  }, [enteredCity, route, isLoadingCity, user?.id, isNewUserOnboarding, buildings.length, justBuiltMemoryId]);
 
   const close = useCallback(() => {
     futureFx.setGuide(false);
-    setFaqAnswer(null);
+    setCustomReply(null);
     if (typeof window !== 'undefined') window.speechSynthesis?.cancel();
-    try {
-      window.localStorage.setItem(SEEN_KEY, '1');
-    } catch {
-      /* ignore */
+    if (!user?.id) {
+      try {
+        window.localStorage.setItem(SEEN_KEY, '1');
+      } catch {
+        /* ignore */
+      }
     }
-  }, []);
+  }, [user?.id]);
+
+  const runAction = useCallback(
+    (actionId?: AriaActionId) => {
+      if (!actionId) return;
+      if (actionId === 'open_create') {
+        openCreateWizard();
+      } else if (actionId === 'fly_childhood') {
+        flyToDistrict('childhood-lane');
+      } else if (actionId === 'fly_bonds') {
+        flyToDistrict('garden-of-bonds');
+      } else if (actionId === 'open_plots') {
+        setPlotsModalOpen(true);
+      } else if (actionId === 'open_tour') {
+        futureFx.setTour(true);
+      } else if (actionId === 'finish_onboarding') {
+        dismissNewUserOnboarding();
+        close();
+      }
+    },
+    [openCreateWizard, flyToDistrict, setPlotsModalOpen, dismissNewUserOnboarding, close]
+  );
+
+  const handleQuestionSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = questionInput.trim();
+    if (!trimmed) return;
+    setCustomReply(
+      answerAriaQuestion(trimmed, {
+        isSignedIn: Boolean(user?.id),
+        isNewUserOnboarding,
+        buildingCount: buildings.length,
+      })
+    );
+    setQuestionInput('');
+  };
 
   // Typing effect.
   useEffect(() => {
@@ -224,7 +300,7 @@ export const AriaGuide: React.FC = () => {
               </button>
             </div>
           </div>
-          <h2 className="mt-1 text-lg leading-tight">{faqAnswer ? 'Good question' : step.title}</h2>
+          <h2 className="mt-1 text-lg leading-tight">{customReply ? 'Aria answers' : step.title}</h2>
         </div>
       </div>
 
@@ -232,33 +308,87 @@ export const AriaGuide: React.FC = () => {
         {typed}
       </p>
 
-      {!faqAnswer && step.action && step.actionLabel && (
-        <button type="button" className="aria-primary mt-2" onClick={step.action}>
+      {customReply?.actionId && customReply.actionLabel && (
+        <button
+          type="button"
+          className="aria-primary mt-2"
+          onClick={() => runAction(customReply.actionId)}
+        >
+          {customReply.actionLabel}
+        </button>
+      )}
+
+      {!customReply && step.actionId && step.actionLabel && (
+        <button type="button" className="aria-primary mt-2" onClick={() => runAction(step.actionId)}>
           {step.actionLabel}
         </button>
       )}
 
-      <div className="mt-3 flex flex-wrap gap-1.5" aria-label="Quick questions">
-        {FAQ.map((item) => (
-          <button key={item.q} type="button" className="aria-chip" onClick={() => setFaqAnswer(item.a)}>
+      <form onSubmit={handleQuestionSubmit} className="mt-3 flex items-center gap-1.5">
+        <label htmlFor="aria-guide-ask-input" className="sr-only">
+          Ask Aria a question
+        </label>
+        <input
+          id="aria-guide-ask-input"
+          type="text"
+          value={questionInput}
+          onChange={(e) => setQuestionInput(e.target.value)}
+          placeholder={
+            isNewUserOnboarding ? 'Ask Aria how to build your world...' : 'Ask Aria anything...'
+          }
+          className="flex-1 rounded-full border border-white/15 bg-black/25 px-3 py-1.5 text-xs text-inherit placeholder:opacity-60 focus:border-cyan-300/60 focus:outline-none"
+        />
+        <button type="submit" className="aria-icon" aria-label="Send question to Aria">
+          <Send size={14} aria-hidden="true" />
+        </button>
+      </form>
+
+      <div className="mt-2.5 flex flex-wrap gap-1.5" aria-label="Quick questions">
+        {faqList.map((item) => (
+          <button
+            key={item.q}
+            type="button"
+            className="aria-chip"
+            onClick={() =>
+              setCustomReply({
+                answer: item.a,
+                actionId: item.actionId,
+                actionLabel: item.actionLabel,
+              })
+            }
+          >
             {item.q}
           </button>
         ))}
       </div>
 
-      <div className="mt-4 flex items-center justify-between">
-        <div className="flex gap-1" aria-hidden="true">
-          {steps.map((_, i) => (
-            <span key={i} className={`aria-dot ${i === stepIndex ? 'is-on' : ''}`} />
-          ))}
+      <div className="mt-4 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <div className="flex gap-1" aria-hidden="true">
+            {steps.map((_, i) => (
+              <span key={i} className={`aria-dot ${i === stepIndex ? 'is-on' : ''}`} />
+            ))}
+          </div>
+          {isNewUserOnboarding && (
+            <button
+              type="button"
+              onClick={() => {
+                dismissNewUserOnboarding();
+                close();
+              }}
+              className="text-[11px] opacity-70 hover:opacity-100 hover:underline"
+            >
+              Skip guide
+            </button>
+          )}
         </div>
         <div className="flex items-center gap-1.5">
           <button
             type="button"
             className="aria-icon"
             aria-label="Previous tip"
-            disabled={stepIndex === 0 && !faqAnswer}
-            onClick={() => (faqAnswer ? setFaqAnswer(null) : setStepIndex((i) => Math.max(0, i - 1)))}
+            disabled={stepIndex === 0 && !customReply}
+            onClick={() => (customReply ? setCustomReply(null) : setStepIndex((i) => Math.max(0, i - 1)))}
           >
             <ChevronLeft size={16} aria-hidden="true" />
           </button>
@@ -266,13 +396,23 @@ export const AriaGuide: React.FC = () => {
             type="button"
             className="aria-primary"
             onClick={() => {
-              if (faqAnswer) setFaqAnswer(null);
-              else if (last) close();
-              else setStepIndex((i) => i + 1);
+              if (customReply) setCustomReply(null);
+              else if (last) {
+                if (isNewUserOnboarding && buildings.length > 0) {
+                  dismissNewUserOnboarding();
+                }
+                close();
+              } else setStepIndex((i) => i + 1);
             }}
           >
-            {faqAnswer ? 'Back to tour' : last ? 'Finish' : 'Next'}
-            {!last && !faqAnswer && <ChevronRight size={15} aria-hidden="true" />}
+            {customReply
+              ? 'Back to tour'
+              : last
+                ? isNewUserOnboarding && buildings.length === 0
+                  ? 'Explore map'
+                  : 'Finish'
+                : 'Next'}
+            {!last && !customReply && <ChevronRight size={15} aria-hidden="true" />}
           </button>
         </div>
       </div>

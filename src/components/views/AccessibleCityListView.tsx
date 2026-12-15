@@ -18,6 +18,7 @@ export const AccessibleCityListView: React.FC = () => {
     webglFallbackReason,
     districts,
     buildings,
+    user,
     selectBuildingByMemoryId,
     openCreateWizard,
     navigate,
@@ -191,7 +192,9 @@ export const AccessibleCityListView: React.FC = () => {
         {filteredBuildings.length === 0 ? (
           <div className="diary-panel rounded-2xl p-8 text-center">
             <p className="font-serif-editorial text-2xl text-cream">
-              No story matches this filter yet. Maybe yours is the first.
+              {user && buildings.length === 0
+                ? 'Your personal city begins as a blank map. Build your first memory to place your first glowing building.'
+                : 'No story matches this filter yet. Maybe yours is the first.'}
             </p>
             <button
               type="button"
@@ -199,7 +202,7 @@ export const AccessibleCityListView: React.FC = () => {
               className="mt-4 inline-flex min-h-11 items-center gap-2 rounded-full border border-gold/60 bg-gold/20 px-5 py-2 font-ui-label text-xs text-cream hover:bg-gold/30"
             >
               <Sparkles className="h-3.5 w-3.5 text-gold" />
-              Contribute a memory
+              {user && buildings.length === 0 ? 'Build your first memory' : 'Contribute a memory'}
             </button>
           </div>
         ) : (
@@ -260,9 +263,11 @@ export const AccessibleCityListView: React.FC = () => {
                   </section>
                 );
               })}
+          </div>
+        )}
 
-            {/* Living City Elements Sections: Lamplights, Mosque, Trains, Fountains, Stores, Trees & Walkers */}
-            <div className="space-y-6 border-t border-gold/25 pt-6">
+        {/* Living City Elements Sections: Lamplights, Mosque, Trains, Fountains, Stores, Trees & Walkers */}
+        <div className="space-y-6 border-t border-gold/25 pt-6">
               <div>
                 <h2 className="font-serif-editorial text-3xl text-cream">
                   Living City Elements &amp; Heritage Landmarks
@@ -321,9 +326,6 @@ export const AccessibleCityListView: React.FC = () => {
                 );
               })}
             </div>
-          </div>
-        )}
-
         <SiteFooter />
       </div>
     </section>

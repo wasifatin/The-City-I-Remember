@@ -282,16 +282,30 @@ test.describe('The City I Remember — End-to-End Core Journeys', () => {
     await page.goto('/');
     await page.getByRole('button', { name: /Explore the city/i }).click();
 
+    // Logged-out visitor overview sees curated demo showcase memories before signing in
+    await page.locator('header').getByRole('button', { name: /^Discover$/i }).click();
+    await expect(page.getByRole('button', { name: /Upload photo/i }).first()).toBeVisible();
+    await page.getByRole('button', { name: /Close discover panel/i }).click();
+
     await page.getByRole('button', { name: /^Sign in$/i }).first().click();
     await expect(page.getByLabel('Link your Gmail account')).toBeVisible();
     await page.getByLabel('Link your Gmail account').fill('dhaka.diary@gmail.com');
     await page.getByRole('button', { name: /Continue with Google/i }).click();
     await expect(page.getByRole('button', { name: /dhaka\.diary/i })).toBeVisible();
 
-    // Check Discover -> Featured + Every element section (lamplight, mosque, train)
+    // New user gets continuous Aria onboarding on their blank personal city map
+    const ariaDialog = page.getByRole('dialog', { name: /Aria, your city guide/i });
+    await expect(ariaDialog).toBeVisible({ timeout: 5000 });
+    await expect(ariaDialog.getByRole('heading', { name: /Welcome to your blank city/i })).toBeVisible();
+    await ariaDialog.getByPlaceholder(/Ask Aria/i).fill('Why is my map blank?');
+    await ariaDialog.getByRole('button', { name: /Send question to Aria/i }).click();
+    await expect(ariaDialog.getByText(/starts intentionally blank/i)).toBeVisible();
+
+    // Signed-in new user starts blank in Discover -> Featured, while Every element retains showcase spots
     await page.locator('header').getByRole('button', { name: /^Discover$/i }).click();
-    await expect(page.getByRole('button', { name: /Upload photo/i }).first()).toBeVisible();
+    await expect(page.getByText(/not starred or milestone-marked a memory yet/i)).toBeVisible();
     await page.getByRole('button', { name: /Every element/i }).click();
+    await expect(page.getByRole('button', { name: /Upload photo/i }).first()).toBeVisible();
     await expect(page.getByText(/White Marble Courtyard Masjid/i)).toBeVisible();
     await expect(page.getByText(/The 7:15 Morning Blue Express/i)).toBeVisible();
     await page.getByRole('button', { name: /The Corner Streetlamp Where We Said Goodnight/i }).first().click();
@@ -315,13 +329,15 @@ test.describe('The City I Remember — End-to-End Core Journeys', () => {
     await expect(page.getByRole('button', { name: /Upload photo/i }).first()).toBeVisible();
     await page.getByRole('button', { name: /Return to 3D city/i }).click();
 
-    // Check Accessible List View per-element sections
+    // Check Accessible List View starts blank (0 memory buildings) while showing Living City Elements
     await page.locator('header').getByRole('button', { name: /List View/i }).click();
+    await expect(page.getByText(/Your personal city begins as a blank map/i)).toBeVisible();
     await expect(page.getByText(/Living City Elements & Heritage Landmarks/i)).toBeVisible();
     await page.getByRole('button', { name: /Return to 3D City/i }).click();
 
-    // Check Bangladeshi cultural buildings + Street Lamplight + Waterfall Fountain in Builder Step F
+    // Check Aria coaches live inside Builder + BD cultural buildings + Street Lamplight + Waterfall Fountain
     await page.getByRole('button', { name: /Create Memory/i }).first().click();
+    await expect(page.getByText(/Aria · Step 1 of 8/i)).toBeVisible();
     await page.getByRole('button', { name: /^Next$/i }).click(); // Step A -> B
     await page.getByPlaceholder('The last day of school').fill('Evening Courtyard');
     await page.getByRole('button', { name: /^Next$/i }).click(); // Step B -> C

@@ -49,30 +49,101 @@ function getApprovedLocalAndSeedMemories(): MemoryDetail[] {
     })
     .filter((m) => m.status === 'approved' && m.privacy !== 'private');
 
-  const userApproved = local.memories
-    .filter((m) => m.status === 'approved' && m.privacy !== 'private')
-    .map((m) => ({
-      ...m,
-      userId: m.privacy === 'anonymous' ? null : m.userId,
-      authorDisplayName: m.privacy === 'anonymous' ? 'A visitor' : m.authorDisplayName,
-    }));
-
-  return [...userApproved, ...seedApproved];
+  return seedApproved;
 }
 
 // ============================================================================
 // PHASE 4: FULL-TEXT SEARCH, DISCOVER & ARCHIVE COLLECTIONS
 // ============================================================================
 
-export async function searchPublicMemories(
+function filterAndSortMemories(
+  pool: MemoryDetail[],
   filters: SearchFilters,
-  page = 0,
-  pageSize = 16
-): Promise<{ items: SearchResultItem[]; total: number }> {
+  page: number,
+  pageSize: number
+): { items: SearchResultItem[]; total: number } {
   const collection =
     filters.collectionId !== 'all'
       ? STARTER_COLLECTIONS.find((c) => c.id === filters.collectionId)
       : undefined;
+
+  const qTerms = filters.query
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+
+  const filtered = pool.filter((m) => {
+    if (collection && !collection.memoryIds.includes(m.id)) return false;
+    if (filters.category !== 'all' && m.category !== filters.category) return false;
+    if (filters.districtId !== 'all' && m.districtId !== filters.districtId) return false;
+    if (m.eventYear < filters.yearMin || m.eventYear > filters.yearMax) return false;
+    if (
+      filters.emotionTag !== 'all' &&
+      !m.emotionTags.some((t) => t.toLowerCase() === filters.emotionTag.toLowerCase())
+    ) {
+      return false;
+    }
+    if (filters.buildingType !== 'all' && m.buildingType !== filters.buildingType) return false;
+
+    if (qTerms.length > 0) {
+      const hay = `${m.title} ${m.story} ${m.category} ${m.eventYear} ${m.emotionTags.join(' ')}`.toLowerCase();
+      return qTerms.every((term) => hay.includes(term));
+    }
+    return true;
+  });
+
+  const sorted = [...filtered].sort((a, b) => {
+    if (filters.sort === 'oldest_event') return a.eventYear - b.eventYear;
+    if (filters.sort === 'random') {
+      const ha = (a.title.length * 31 + a.eventYear) % 97;
+      const hb = (b.title.length * 31 + b.eventYear) % 97;
+      return ha - hb;
+    }
+    return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+  });
+
+  const items = sorted.slice(page * pageSize, (page + 1) * pageSize).map((m) => ({
+    id: m.id,
+    title: m.title,
+    excerpt: m.story.slice(0, 220),
+    category: m.category,
+    eventYear: m.eventYear,
+    emotionTags: m.emotionTags,
+    privacy: m.privacy,
+    featured: m.featured,
+    kind: m.kind,
+    createdAt: m.createdAt,
+    districtId: m.districtId,
+    buildingType: m.buildingType,
+    mediaUrl: m.media[0]?.mediaUrl,
+  }));
+
+  return { items, total: sorted.length };
+}
+
+export async function searchPublicMemories(
+  filters: SearchFilters,
+  page = 0,
+  pageSize = 16,
+  userId?: string | null
+): Promise<{ items: SearchResultItem[]; total: number }> {
+  if (userId) {
+    const mine = (await getMyMemoriesList(userId)).filter(
+      (m) => m.status !== 'rejected' && m.status !== 'hidden'
+    );
+    return filterAndSortMemories(mine, filters, page, pageSize);
+  }
+
+  const collection =
+    filters.collectionId !== 'all'
+      ? STARTER_COLLECTIONS.find((c) => c.id === filters.collectionId)
+      : undefined;
+
+  // Logged-out overview stays scoped strictly to the curated demo memories.
+  if (!userId) {
+    return filterAndSortMemories(getApprovedLocalAndSeedMemories(), filters, page, pageSize);
+  }
 
   if (isSupabaseConfigured && supabase) {
     const { data, error } = await supabase.rpc('search_public_memories', {
@@ -115,60 +186,7 @@ export async function searchPublicMemories(
     }
   }
 
-  // Local mode full-text & multi-filter search (strictly approved public/anonymous only)
-  const qTerms = filters.query
-    .trim()
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean);
-
-  const pool = getApprovedLocalAndSeedMemories().filter((m) => {
-    if (collection && !collection.memoryIds.includes(m.id)) return false;
-    if (filters.category !== 'all' && m.category !== filters.category) return false;
-    if (filters.districtId !== 'all' && m.districtId !== filters.districtId) return false;
-    if (m.eventYear < filters.yearMin || m.eventYear > filters.yearMax) return false;
-    if (
-      filters.emotionTag !== 'all' &&
-      !m.emotionTags.some((t) => t.toLowerCase() === filters.emotionTag.toLowerCase())
-    ) {
-      return false;
-    }
-    if (filters.buildingType !== 'all' && m.buildingType !== filters.buildingType) return false;
-
-    if (qTerms.length > 0) {
-      const hay = `${m.title} ${m.story} ${m.category} ${m.eventYear} ${m.emotionTags.join(' ')}`.toLowerCase();
-      return qTerms.every((term) => hay.includes(term));
-    }
-    return true;
-  });
-
-  const sorted = [...pool].sort((a, b) => {
-    if (filters.sort === 'oldest_event') return a.eventYear - b.eventYear;
-    if (filters.sort === 'random') {
-      const ha = (a.title.length * 31 + a.eventYear) % 97;
-      const hb = (b.title.length * 31 + b.eventYear) % 97;
-      return ha - hb;
-    }
-    return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
-  });
-
-  const sliced = sorted.slice(page * pageSize, (page + 1) * pageSize).map((m) => ({
-    id: m.id,
-    title: m.title,
-    excerpt: m.story.slice(0, 220),
-    category: m.category,
-    eventYear: m.eventYear,
-    emotionTags: m.emotionTags,
-    privacy: m.privacy,
-    featured: m.featured,
-    kind: m.kind,
-    createdAt: m.createdAt,
-    districtId: m.districtId,
-    buildingType: m.buildingType,
-    mediaUrl: m.media[0]?.mediaUrl,
-  }));
-
-  return { items: sliced, total: sorted.length };
+  return filterAndSortMemories(getApprovedLocalAndSeedMemories(), filters, page, pageSize);
 }
 
 export async function getCollections(): Promise<CollectionInfo[]> {
@@ -195,8 +213,32 @@ export async function getCollections(): Promise<CollectionInfo[]> {
 export async function getDiscoverFeed(
   tab: 'featured' | 'recent',
   limit = 8,
-  offset = 0
+  offset = 0,
+  userId?: string | null
 ): Promise<{ items: SearchResultItem[]; hasMore: boolean }> {
+  if (userId) {
+    const mine = (await getMyMemoriesList(userId))
+      .filter((m) => m.status !== 'rejected' && m.status !== 'hidden')
+      .filter((m) => (tab === 'featured' ? m.featured || m.isMilestone : true))
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+    const items = mine.slice(offset, offset + limit).map((m) => ({
+      id: m.id,
+      title: m.title,
+      excerpt: m.story.slice(0, 180),
+      category: m.category,
+      eventYear: m.eventYear,
+      emotionTags: m.emotionTags,
+      privacy: m.privacy,
+      featured: m.featured,
+      createdAt: m.createdAt,
+      districtId: m.districtId,
+      buildingType: m.buildingType,
+      mediaUrl: m.media[0]?.mediaUrl,
+    }));
+    return { items, hasMore: offset + limit < mine.length };
+  }
+
   const pool = getApprovedLocalAndSeedMemories();
   const filtered =
     tab === 'featured' ? pool.filter((m) => m.featured) : pool;
@@ -206,11 +248,13 @@ export async function getDiscoverFeed(
   );
 
   if (isSupabaseConfigured && supabase) {
+    const seedIds = Object.keys(SEED_DATASET.memoriesById);
     let query = supabase
       .from('public_memories')
       .select(
         'id, title, story, category, event_year, emotion_tags, privacy, featured, created_at'
       )
+      .in('id', seedIds)
       .order('created_at', { ascending: false })
       .range(offset, offset + limit);
 
@@ -915,7 +959,8 @@ export async function fetchConnectedMemories(
 export async function fetchEchoMemory(
   sourceId: string,
   seenIds: string[],
-  allBuildings: CityBuilding[]
+  allBuildings: CityBuilding[],
+  userId?: string | null
 ): Promise<EchoResult | null> {
   // Gentle client rate limit (max 15 echoes per 60 seconds)
   const now = Date.now();
@@ -926,6 +971,10 @@ export async function fetchEchoMemory(
     throw new Error('Take a quiet breath between echoes—try again in a moment.');
   }
   echoTimestampQueue.push(now);
+
+  if (userId) {
+    return pickLocalEcho(sourceId, seenIds, allBuildings);
+  }
 
   if (isSupabaseConfigured && supabase) {
     const { data } = await supabase.rpc('find_echo_memory', {

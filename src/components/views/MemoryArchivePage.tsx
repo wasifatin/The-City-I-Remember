@@ -23,6 +23,7 @@ export const MemoryArchivePage: React.FC = () => {
     resetSearchFilters,
     selectBuildingByMemoryId,
     openCreateWizard,
+    user,
   } = useCity();
 
   const [page, setPage] = useState(0);
@@ -32,7 +33,12 @@ export const MemoryArchivePage: React.FC = () => {
   const showcaseElements = React.useMemo(() => getAllShowcaseElementMemories(), []);
 
   const collectionsQuery = useCollectionsQuery();
-  const searchQuery = useSearchMemoriesQuery(searchFilters, page, route === '/archive');
+  const searchQuery = useSearchMemoriesQuery(
+    searchFilters,
+    page,
+    route === '/archive',
+    user?.id ?? null
+  );
 
   // Debounce text input
   useEffect(() => {
@@ -59,6 +65,7 @@ export const MemoryArchivePage: React.FC = () => {
     searchFilters.buildingType,
     searchFilters.collectionId,
     searchFilters.sort,
+    user?.id,
   ]);
 
   useEffect(() => {
@@ -271,7 +278,9 @@ export const MemoryArchivePage: React.FC = () => {
         ) : accumulated.length === 0 ? (
           <div className="diary-panel rounded-2xl p-10 text-center">
             <p className="font-serif-editorial text-2xl text-cream">
-              No story here yet. Maybe yours is the first.
+              {user
+                ? 'Your personal Memory Archive is still blank. Create your first memory to preserve it here.'
+                : 'No story here yet. Maybe yours is the first.'}
             </p>
             <button
               type="button"
@@ -279,7 +288,7 @@ export const MemoryArchivePage: React.FC = () => {
               className="mt-4 inline-flex items-center gap-2 rounded-full border border-gold/55 bg-gold/20 px-5 py-2.5 font-ui-label text-xs text-cream hover:bg-gold/30"
             >
               <Plus className="h-3.5 w-3.5 text-gold" />
-              Create Memory
+              {user ? 'Build Your First Memory' : 'Create Memory'}
             </button>
           </div>
         ) : (

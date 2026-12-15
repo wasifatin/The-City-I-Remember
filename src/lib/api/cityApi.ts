@@ -1,4 +1,5 @@
 import { DEFAULT_DISTRICTS } from '@/config/cityDistricts';
+import type { CustomPlot, PlotBridgeSpec } from '@/config/expansionPlots';
 import { getElementMemoryRecord, toElementMemoryDetail } from '@/data/elementMemories';
 import { SEED_DATASET } from '@/data/seedDataset';
 import { findNextFreeBuildingSlot, screenContentSafety } from '@/lib/cityLayout';
@@ -144,20 +145,80 @@ export async function getDistricts(): Promise<District[]> {
   return DEFAULT_DISTRICTS;
 }
 
+const SEED_MEMORY_IDS = SEED_DATASET.buildings.map((b) => b.memoryId);
+
 export async function getCityBuildings(currentUserId?: string | null): Promise<CityBuilding[]> {
   if (isSupabaseConfigured && supabase) {
+    if (currentUserId) {
+      const { data: ownRows, error: ownErr } = await supabase
+        .from('memories')
+        .select(
+          'id, title, category, emotion_tags, event_year, privacy, status, featured, kind, is_milestone, created_at'
+        )
+        .eq('user_id', currentUserId)
+        .not('status', 'in', '(rejected,hidden)');
+
+      if (ownErr) throw new Error(`Unable to load your city memories: ${ownErr.message}`);
+      if (!ownRows || ownRows.length === 0) {
+        return [];
+      }
+
+      const ownIds = ownRows.map((r) => r.id as string);
+      const { data: buildingRows, error: bErr } = await supabase
+        .from('buildings')
+        .select(
+          'id, memory_id, building_type, district_id, pos_x, pos_z, rotation_y, scale, construction_stage'
+        )
+        .in('memory_id', ownIds);
+
+      if (bErr) throw new Error(`Unable to load your city buildings: ${bErr.message}`);
+
+      const bMap = new Map((buildingRows ?? []).map((b) => [b.memory_id as string, b]));
+      const result: CityBuilding[] = [];
+      for (const row of ownRows) {
+        const b = bMap.get(row.id as string);
+        if (!b) continue;
+        result.push({
+          id: b.id as string,
+          memoryId: row.id as string,
+          buildingType: b.building_type as BuildingType,
+          districtId: b.district_id as DistrictId,
+          posX: Number(b.pos_x),
+          posZ: Number(b.pos_z),
+          rotationY: Number(b.rotation_y),
+          scale: Number(b.scale ?? 1),
+          title: row.title as string,
+          category: row.category as MemoryCategory,
+          emotionTags: (row.emotion_tags as string[]) ?? [],
+          eventYear: row.event_year as number,
+          privacy: row.privacy as MemoryPrivacy,
+          featured: Boolean(row.featured),
+          status: row.status as MemoryStatus,
+          kind: (row.kind as MemoryKind) ?? 'memory',
+          constructionStage: Number(b.construction_stage ?? 5),
+          isMilestone: Boolean(row.is_milestone),
+          createdAt: row.created_at as string,
+          isOwner: true,
+        });
+      }
+      return result;
+    }
+
+    // Logged-out overview: showcase curated demo city
     const [{ data: buildingRows, error: bErr }, { data: publicMemoryRows, error: mErr }] =
       await Promise.all([
         supabase
           .from('buildings')
           .select(
             'id, memory_id, building_type, district_id, pos_x, pos_z, rotation_y, scale, construction_stage'
-          ),
+          )
+          .in('memory_id', SEED_MEMORY_IDS),
         supabase
           .from('public_memories')
           .select(
             'id, user_id, title, category, emotion_tags, event_year, privacy, status, featured, created_at'
-          ),
+          )
+          .in('id', SEED_MEMORY_IDS),
       ]);
 
     if (bErr) throw new Error(`Unable to load city landmarks: ${bErr.message}`);
@@ -173,15 +234,11 @@ export async function getCityBuildings(currentUserId?: string | null): Promise<C
         privacy: MemoryPrivacy;
         status: MemoryStatus;
         featured: boolean;
-        kind?: MemoryKind;
-        isMilestone?: boolean;
         createdAt?: string;
-        isOwner: boolean;
       }
     >();
 
     for (const row of publicMemoryRows ?? []) {
-      const uid = (row.user_id as string | null) ?? null;
       memMap.set(row.id as string, {
         title: row.title as string,
         category: row.category as MemoryCategory,
@@ -191,34 +248,7 @@ export async function getCityBuildings(currentUserId?: string | null): Promise<C
         status: row.status as MemoryStatus,
         featured: Boolean(row.featured),
         createdAt: row.created_at as string,
-        isOwner: Boolean(currentUserId && uid === currentUserId),
       });
-    }
-
-    if (currentUserId) {
-      const { data: ownRows } = await supabase
-        .from('memories')
-        .select(
-          'id, title, category, emotion_tags, event_year, privacy, status, featured, kind, is_milestone, created_at'
-        )
-        .eq('user_id', currentUserId)
-        .not('status', 'in', '(rejected,hidden)');
-
-      for (const row of ownRows ?? []) {
-        memMap.set(row.id as string, {
-          title: row.title as string,
-          category: row.category as MemoryCategory,
-          emotionTags: (row.emotion_tags as string[]) ?? [],
-          eventYear: row.event_year as number,
-          privacy: row.privacy as MemoryPrivacy,
-          status: row.status as MemoryStatus,
-          featured: Boolean(row.featured),
-          kind: (row.kind as MemoryKind) ?? 'memory',
-          isMilestone: Boolean(row.is_milestone),
-          createdAt: row.created_at as string,
-          isOwner: true,
-        });
-      }
     }
 
     const result: CityBuilding[] = [];
@@ -241,11 +271,10 @@ export async function getCityBuildings(currentUserId?: string | null): Promise<C
         privacy: mem.privacy,
         featured: mem.featured,
         status: mem.status,
-        kind: mem.kind ?? 'memory',
+        kind: 'memory',
         constructionStage: Number(b.construction_stage ?? 5),
-        isMilestone: mem.isMilestone,
         createdAt: mem.createdAt,
-        isOwner: mem.isOwner,
+        isOwner: false,
       });
     }
     return result;
@@ -255,7 +284,30 @@ export async function getCityBuildings(currentUserId?: string | null): Promise<C
   const local = readLocalUserData();
   const overrides = local.seedOverrides ?? {};
 
-  const visibleSeed = SEED_DATASET.buildings
+  if (currentUserId) {
+    return local.buildings
+      .filter((b) => {
+        const mem = local.memories.find((m) => m.id === b.memoryId);
+        if (!mem) return false;
+        return mem.userId === currentUserId && mem.status !== 'rejected' && mem.status !== 'hidden';
+      })
+      .map((b) => {
+        const mem = local.memories.find((m) => m.id === b.memoryId)!;
+        return {
+          ...b,
+          category: mem.category,
+          emotionTags: mem.emotionTags,
+          status: mem.status,
+          kind: mem.kind ?? 'memory',
+          constructionStage: mem.constructionStage ?? 5,
+          isMilestone: mem.isMilestone,
+          createdAt: mem.createdAt,
+          isOwner: true,
+        };
+      });
+  }
+
+  return SEED_DATASET.buildings
     .map((b) => {
       const ov = overrides[b.memoryId];
       if (!ov) return b;
@@ -267,33 +319,39 @@ export async function getCityBuildings(currentUserId?: string | null): Promise<C
       };
     })
     .filter((b) => (b.status ?? 'approved') === 'approved');
+}
 
-  const visibleLocalBuildings = local.buildings
-    .filter((b) => {
-      const mem = local.memories.find((m) => m.id === b.memoryId);
-      if (!mem) return false;
-      const isOwner = Boolean(currentUserId && mem.userId === currentUserId);
-      if (mem.privacy === 'private') return isOwner;
-      if (mem.status === 'approved') return true;
-      return isOwner && mem.status !== 'rejected' && mem.status !== 'hidden';
-    })
-    .map((b) => {
-      const mem = local.memories.find((m) => m.id === b.memoryId)!;
-      const isOwner = Boolean(currentUserId && mem.userId === currentUserId);
-      return {
-        ...b,
-        category: mem.category,
-        emotionTags: mem.emotionTags,
-        status: mem.status,
-        kind: mem.kind ?? 'memory',
-        constructionStage: mem.constructionStage ?? 5,
-        isMilestone: mem.isMilestone,
-        createdAt: mem.createdAt,
-        isOwner,
-      };
-    });
+export async function getUserWorldLayout(userId: string): Promise<{
+  customPlots: CustomPlot[];
+  customBridges: PlotBridgeSpec[];
+} | null> {
+  if (!isSupabaseConfigured || !supabase) return null;
+  const { data, error } = await supabase
+    .from('user_world_layouts')
+    .select('custom_plots, custom_bridges')
+    .eq('user_id', userId)
+    .maybeSingle();
+  if (error || !data) return null;
+  return {
+    customPlots: Array.isArray(data.custom_plots) ? (data.custom_plots as CustomPlot[]) : [],
+    customBridges: Array.isArray(data.custom_bridges)
+      ? (data.custom_bridges as PlotBridgeSpec[])
+      : [],
+  };
+}
 
-  return [...visibleSeed, ...visibleLocalBuildings];
+export async function saveUserWorldLayout(
+  userId: string,
+  customPlots: CustomPlot[],
+  customBridges: PlotBridgeSpec[]
+): Promise<void> {
+  if (!isSupabaseConfigured || !supabase) return;
+  await supabase.from('user_world_layouts').upsert({
+    user_id: userId,
+    custom_plots: customPlots,
+    custom_bridges: customBridges,
+    updated_at: new Date().toISOString(),
+  });
 }
 
 async function resolveMediaUrls(

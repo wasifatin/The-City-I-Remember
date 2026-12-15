@@ -18,6 +18,7 @@ import {
   type PlotBridgeSpec,
 } from '@/config/expansionPlots';
 import { getElementMemoryRecord } from '@/data/elementMemories';
+import { SEED_DATASET } from '@/data/seedDataset';
 import { computeCityWeather, type ComputedWeatherState } from '@/config/weatherConfig';
 import { ambientAudio, type MusicTrack } from '@/lib/ambientAudio';
 import { trackCityEvent } from '@/lib/analytics';
@@ -27,6 +28,7 @@ import {
   signOutSession,
   updateProfileDisplayName,
 } from '@/lib/api/authApi';
+import { getUserWorldLayout, saveUserWorldLayout } from '@/lib/api/cityApi';
 import {
   cityQueryKeys,
   useCityBuildingsQuery,
@@ -184,6 +186,8 @@ interface CityContextValue {
   // Auth
   user: AuthUser | null;
   isAuthLoading: boolean;
+  isNewUserOnboarding: boolean;
+  dismissNewUserOnboarding: () => void;
   authModalOpen: boolean;
   openAuthModal: (intent?: PendingAuthIntent) => void;
   closeAuthModal: () => void;
@@ -466,42 +470,75 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [treeWalking, setTreeWalking] = useState(false);
   const [treeListModalOpen, setTreeListModalOpen] = useState(false);
 
-  // User-created Expansion Plots & Custom Bridges
+  // User-created Expansion Plots & Custom Bridges (scoped per user & synced to cloud when signed in)
   const [plotsModalOpen, setPlotsModalOpen] = useState(false);
-  const [customPlots, setCustomPlots] = useState<CustomPlot[]>(() => {
-    if (typeof window === 'undefined' || typeof window.localStorage?.getItem !== 'function') {
-      return [];
-    }
-    try {
-      const raw = window.localStorage.getItem('city_custom_plots_v1');
-      return raw ? (JSON.parse(raw) as CustomPlot[]) : [];
-    } catch {
-      return [];
-    }
-  });
-  const [customBridges, setCustomBridges] = useState<PlotBridgeSpec[]>(() => {
-    if (typeof window === 'undefined' || typeof window.localStorage?.getItem !== 'function') {
-      return [];
-    }
-    try {
-      const raw = window.localStorage.getItem('city_custom_bridges_v1');
-      return raw ? (JSON.parse(raw) as PlotBridgeSpec[]) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [customPlots, setCustomPlots] = useState<CustomPlot[]>([]);
+  const [customBridges, setCustomBridges] = useState<PlotBridgeSpec[]>([]);
+  const layoutScopeRef = useRef<string | null>(null);
+  const layoutHydratedRef = useRef(false);
 
   useEffect(() => {
-    if (typeof window !== 'undefined' && typeof window.localStorage?.setItem === 'function') {
-      window.localStorage.setItem('city_custom_plots_v1', JSON.stringify(customPlots));
+    const scope = user?.id ?? 'guest';
+    layoutScopeRef.current = scope;
+    layoutHydratedRef.current = false;
+
+    const plotsKey = `city_custom_plots_v2:${scope}`;
+    const bridgesKey = `city_custom_bridges_v2:${scope}`;
+    let initialPlots: CustomPlot[] = [];
+    let initialBridges: PlotBridgeSpec[] = [];
+    if (typeof window !== 'undefined' && typeof window.localStorage?.getItem === 'function') {
+      try {
+        const rp = window.localStorage.getItem(plotsKey);
+        const rb = window.localStorage.getItem(bridgesKey);
+        if (rp) initialPlots = JSON.parse(rp) as CustomPlot[];
+        if (rb) initialBridges = JSON.parse(rb) as PlotBridgeSpec[];
+      } catch {
+        // Ignore corrupted layout JSON
+      }
     }
-  }, [customPlots]);
+    setCustomPlots(initialPlots);
+    setCustomBridges(initialBridges);
+
+    if (!user?.id || !isSupabaseConfigured) {
+      layoutHydratedRef.current = true;
+      return;
+    }
+
+    let cancelled = false;
+    getUserWorldLayout(user.id)
+      .then((cloud) => {
+        if (cancelled || layoutScopeRef.current !== scope) return;
+        if (cloud) {
+          setCustomPlots(cloud.customPlots);
+          setCustomBridges(cloud.customBridges);
+        }
+      })
+      .finally(() => {
+        if (!cancelled && layoutScopeRef.current === scope) {
+          layoutHydratedRef.current = true;
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]);
 
   useEffect(() => {
+    if (!layoutHydratedRef.current) return;
+    const scope = layoutScopeRef.current;
+    if (!scope) return;
     if (typeof window !== 'undefined' && typeof window.localStorage?.setItem === 'function') {
-      window.localStorage.setItem('city_custom_bridges_v1', JSON.stringify(customBridges));
+      window.localStorage.setItem(`city_custom_plots_v2:${scope}`, JSON.stringify(customPlots));
+      window.localStorage.setItem(
+        `city_custom_bridges_v2:${scope}`,
+        JSON.stringify(customBridges)
+      );
     }
-  }, [customBridges]);
+    if (user?.id && scope === user.id && isSupabaseConfigured) {
+      void saveUserWorldLayout(user.id, customPlots, customBridges).catch(() => undefined);
+    }
+  }, [customPlots, customBridges, user?.id]);
 
   const connectPlotsWithBridge = useCallback(
     (fromPlotId: string, toPlotId: string, style: BridgeStyle = 'stone'): PlotBridgeSpec | null => {
@@ -637,6 +674,59 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const districts = useMemo(() => districtsQuery.data ?? [], [districtsQuery.data]);
   const buildings = useMemo(() => buildingsQuery.data ?? [], [buildingsQuery.data]);
   const landmarks = useMemo(() => landmarksQuery.data ?? [], [landmarksQuery.data]);
+
+  // Track whether the signed-in user started with a blank map (0 stored memories)
+  // so only new users receive continuous guided onboarding while returning users go
+  // straight to their own stored memories and creation panels.
+  const startedBlankUserRef = useRef<string | null>(null);
+  const [onboardingDismissedForUser, setOnboardingDismissedForUser] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!user?.id) {
+      startedBlankUserRef.current = null;
+      return;
+    }
+    if (buildingsQuery.isPending) return;
+    if (buildings.length === 0) {
+      startedBlankUserRef.current = user.id;
+    }
+  }, [user?.id, buildingsQuery.isPending, buildings.length]);
+
+  const isNewUserOnboarding = useMemo(() => {
+    if (!user?.id || districtsQuery.isPending || buildingsQuery.isPending) return false;
+    if (onboardingDismissedForUser === user.id) return false;
+    try {
+      if (
+        typeof window !== 'undefined' &&
+        window.localStorage?.getItem(`city_onboarding_done_v1:${user.id}`) === '1' &&
+        buildings.length > 0
+      ) {
+        return false;
+      }
+    } catch {
+      // Ignore storage error
+    }
+    if (buildings.length === 0) return true;
+    return startedBlankUserRef.current === user.id;
+  }, [
+    user?.id,
+    districtsQuery.isPending,
+    buildingsQuery.isPending,
+    buildings.length,
+    onboardingDismissedForUser,
+  ]);
+
+  const dismissNewUserOnboarding = useCallback(() => {
+    if (!user?.id) return;
+    setOnboardingDismissedForUser(user.id);
+    try {
+      if (typeof window !== 'undefined' && typeof window.localStorage?.setItem === 'function') {
+        window.localStorage.setItem(`city_onboarding_done_v1:${user.id}`, '1');
+      }
+    } catch {
+      // Ignore storage error
+    }
+  }, [user?.id]);
 
   const setAllElementLights = useCallback(
     (lit: boolean) => {
@@ -1066,7 +1156,7 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
     async (sourceId: string) => {
       setEchoNotice(null);
       try {
-        const echo = await fetchEchoMemory(sourceId, echoSessionSeen, buildings);
+        const echo = await fetchEchoMemory(sourceId, echoSessionSeen, buildings, user?.id ?? null);
         if (!echo) {
           setEchoNotice("No echo yet. Your story might become someone's first.");
           return;
@@ -1079,7 +1169,7 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setEchoNotice(err instanceof Error ? err.message : 'Take a quiet breath between echoes.');
       }
     },
-    [echoSessionSeen, buildings, selectBuildingByMemoryId]
+    [echoSessionSeen, buildings, user?.id, selectBuildingByMemoryId]
   );
 
   const returnFromEcho = useCallback(() => {
@@ -1191,6 +1281,8 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const signOut = useCallback(async () => {
     await signOutSession();
     setUser(null);
+    setSelectedMemoryId(null);
+    setJustBuiltMemoryId(null);
     setCreateWizardOpen(false);
     savePendingIntent(null);
     await queryClient.invalidateQueries({ queryKey: ['city'] });
@@ -1316,6 +1408,14 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [selectedMemoryId, buildings]);
 
+  // Clear any leftover seeded demo selection when viewing a personal user world.
+  useEffect(() => {
+    if (!user?.id || buildingsQuery.isPending || !selectedMemoryId) return;
+    if (SEED_DATASET.memoriesById[selectedMemoryId]) {
+      setSelectedMemoryId(null);
+    }
+  }, [user?.id, buildingsQuery.isPending, selectedMemoryId]);
+
   // Browser back/forward sync
   useEffect(() => {
     const onPopState = () => {
@@ -1370,6 +1470,8 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
     enterCity,
     user,
     isAuthLoading,
+    isNewUserOnboarding,
+    dismissNewUserOnboarding,
     authModalOpen,
     openAuthModal,
     closeAuthModal,

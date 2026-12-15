@@ -27,6 +27,7 @@ import {
   STORY_PROMPTS,
 } from '@/config/memoryCatalog';
 import { TurnstileWidget } from '@/components/security/TurnstileWidget';
+import { WizardAriaCoach } from '@/components/create/WizardAriaCoach';
 import { useCity } from '@/context/CityContext';
 import { useReducedMotionPreference } from '@/hooks/useReducedMotionPreference';
 import { trackCityEvent } from '@/lib/analytics';
@@ -107,6 +108,8 @@ export const BuildMemoryWizard: React.FC = () => {
     user,
     districts,
     beginBuildingRise,
+    isNewUserOnboarding,
+    buildings,
   } = useCity();
 
   const reducedMotion = useReducedMotionPreference();
@@ -194,7 +197,8 @@ export const BuildMemoryWizard: React.FC = () => {
         step < TOTAL_STEPS - 1 &&
         document.activeElement?.tagName !== 'TEXTAREA' &&
         document.activeElement?.tagName !== 'BUTTON' &&
-        document.activeElement?.tagName !== 'SELECT'
+        document.activeElement?.tagName !== 'SELECT' &&
+        !(document.activeElement as HTMLElement | null)?.closest?.('[data-aria-coach]')
       ) {
         e.preventDefault();
         if (canProceed()) {
@@ -390,6 +394,20 @@ export const BuildMemoryWizard: React.FC = () => {
       {/* Centered Craft Surface */}
       <div className="diary-scroll flex-1 overflow-y-auto px-4 py-4 sm:px-8 sm:py-6">
         <div className="diary-panel paper-grain mx-auto w-full max-w-2xl rounded-2xl p-6 sm:p-8">
+          <WizardAriaCoach
+            stepIndex={step}
+            isNewUserOnboarding={isNewUserOnboarding}
+            category={draft.category}
+            districtId={draft.kind === 'unfinished' ? 'dream-district' : draft.districtId}
+            buildingType={draft.buildingType}
+            kind={draft.kind ?? 'memory'}
+            privacy={draft.privacy}
+            titleLength={draft.title.trim().length}
+            storyLength={draft.story.trim().length}
+            hasPhoto={Boolean(draft.photoDataUrl || (draft.photos && draft.photos.length > 0))}
+            confirmedRights={confirmedRights}
+            buildingCount={buildings.length}
+          />
           <AnimatePresence mode="wait">
             <motion.div
               key={step}

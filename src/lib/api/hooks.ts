@@ -24,9 +24,11 @@ export const cityQueryKeys = {
   memory: (id: string | null, userId: string | null) =>
     ['city', 'memory', id, userId ?? 'anon'] as const,
   savedIds: (userId: string | null) => ['city', 'saved', userId ?? 'anon'] as const,
-  search: (filters: SearchFilters, page: number) => ['city', 'search', filters, page] as const,
+  search: (filters: SearchFilters, page: number, userId: string | null) =>
+    ['city', 'search', filters, page, userId ?? 'anon'] as const,
   collections: ['city', 'collections'] as const,
-  discover: (tab: 'featured' | 'recent', offset: number) => ['city', 'discover', tab, offset] as const,
+  discover: (tab: 'featured' | 'recent', offset: number, userId: string | null) =>
+    ['city', 'discover', tab, offset, userId ?? 'anon'] as const,
   myMemories: (userId: string | null) => ['city', 'my-memories', userId ?? 'anon'] as const,
   notifications: (userId: string | null) => ['city', 'notifications', userId ?? 'anon'] as const,
   treeSettings: (userId: string | null) => ['city', 'tree-settings', userId ?? 'anon'] as const,
@@ -71,10 +73,15 @@ export function useSavedMemoryIdsQuery(userId: string | null) {
   });
 }
 
-export function useSearchMemoriesQuery(filters: SearchFilters, page: number, enabled = true) {
+export function useSearchMemoriesQuery(
+  filters: SearchFilters,
+  page: number,
+  enabled = true,
+  userId: string | null = null
+) {
   return useQuery({
-    queryKey: cityQueryKeys.search(filters, page),
-    queryFn: () => searchPublicMemories(filters, page, 12),
+    queryKey: cityQueryKeys.search(filters, page, userId),
+    queryFn: () => searchPublicMemories(filters, page, 12, userId),
     enabled,
     staleTime: 60 * 1000,
   });
@@ -88,10 +95,15 @@ export function useCollectionsQuery() {
   });
 }
 
-export function useDiscoverFeedQuery(tab: 'featured' | 'recent', offset: number, enabled: boolean) {
+export function useDiscoverFeedQuery(
+  tab: 'featured' | 'recent',
+  offset: number,
+  enabled: boolean,
+  userId: string | null = null
+) {
   return useQuery({
-    queryKey: cityQueryKeys.discover(tab, offset),
-    queryFn: () => getDiscoverFeed(tab, 8, offset),
+    queryKey: cityQueryKeys.discover(tab, offset, userId),
+    queryFn: () => getDiscoverFeed(tab, 8, offset, userId),
     enabled,
     staleTime: 2 * 60 * 1000,
   });

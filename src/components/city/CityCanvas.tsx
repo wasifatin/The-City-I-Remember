@@ -534,7 +534,7 @@ export const CityCanvas: React.FC = () => {
         <UnfinishedAndLandmarksLayer
           themeMode={themeMode}
           buildings={buildings}
-          landmarks={landmarks}
+          landmarks={user ? [] : landmarks}
           selectedMemoryId={selectedMemoryId}
           hoveredBuildingId={hoveredBuildingId}
           matchedMemoryIds={matchedMemoryIds}

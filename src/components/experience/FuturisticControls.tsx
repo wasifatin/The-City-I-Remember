@@ -13,7 +13,7 @@ const btn =
  * Only shown on the Explore view (the 3D city).
  */
 export const FuturisticControls: React.FC = () => {
-  const { route, buildings, selectBuildingByMemoryId, createWizardOpen, listViewOpen } = useCity();
+  const { route, user, buildings, selectBuildingByMemoryId, createWizardOpen, listViewOpen } = useCity();
   const { neon, tour, guide, lastPet } = useFutureFx();
   const [flash, setFlash] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -60,7 +60,11 @@ export const FuturisticControls: React.FC = () => {
   const memoryOfTheDay = useCallback(() => {
     const pick = pickMemoryOfTheDay(buildings);
     if (!pick) {
-      showToast('No public memories yet.');
+      showToast(
+        user
+          ? 'Your city is still blank — build your first memory to illuminate it.'
+          : 'No public memories yet.'
+      );
       return;
     }
     futureFx.setTour(false);

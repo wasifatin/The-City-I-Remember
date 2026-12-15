@@ -17,6 +17,8 @@ export const DiscoverPanel: React.FC = () => {
     selectBuildingByMemoryId,
     flyToRandomMemory,
     navigate,
+    user,
+    openCreateWizard,
   } = useCity();
 
   const [tab, setTab] = useState<'featured' | 'recent' | 'elements' | 'random'>('featured');
@@ -26,8 +28,13 @@ export const DiscoverPanel: React.FC = () => {
   const feedQuery = useDiscoverFeedQuery(
     tab === 'recent' ? 'recent' : 'featured',
     offset,
-    discoverOpen && tab !== 'random' && tab !== 'elements'
+    discoverOpen && tab !== 'random' && tab !== 'elements',
+    user?.id ?? null
   );
+
+  React.useEffect(() => {
+    setOffset(0);
+  }, [user?.id, tab]);
 
   return (
     <AnimatePresence>
@@ -159,7 +166,37 @@ export const DiscoverPanel: React.FC = () => {
               </div>
             ) : (
               <>
-                {(feedQuery.data?.items ?? []).map((item) => {
+                {(feedQuery.data?.items ?? []).length === 0 ? (
+                  <div className="diary-card rounded-xl p-5 text-center space-y-3">
+                    <p className="font-serif-editorial text-lg text-cream">
+                      {user
+                        ? tab === 'featured'
+                          ? 'You have not starred or milestone-marked a memory yet.'
+                          : 'Your personal skyline has no stories yet.'
+                        : 'No demo stories available right now.'}
+                    </p>
+                    <p className="text-xs leading-relaxed text-muted-blue">
+                      {user
+                        ? tab === 'featured'
+                          ? 'Check the Recent tab for your saved memories, or build your next chapter on the blank map.'
+                          : 'Create your first memory and Aria will guide it onto the city map.'
+                        : 'Sign in with Gmail anytime to begin your own private memory city.'}
+                    </p>
+                    {user && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDiscoverOpen(false);
+                          openCreateWizard();
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-gold/60 bg-gold/20 px-4 py-1.5 font-ui-label text-xs text-cream hover:bg-gold/30"
+                      >
+                        Build a Memory
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  (feedQuery.data?.items ?? []).map((item) => {
                   const dist = DISTRICT_BY_ID[item.districtId];
                   return (
                     <div
@@ -190,7 +227,8 @@ export const DiscoverPanel: React.FC = () => {
                       </div>
                     </div>
                   );
-                })}
+                })
+                )}
 
                 <div className="flex items-center justify-between pt-2">
                   {offset > 0 && (

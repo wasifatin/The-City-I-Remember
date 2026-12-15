@@ -267,7 +267,7 @@ test.describe('The City I Remember — End-to-End Core Journeys', () => {
     // Open a building story via Discover and verify per-building Light Switch works
     await page.locator('header').getByRole('button', { name: /^Discover$/i }).click();
     await page.getByRole('button', { name: /The last day of school/i }).first().click();
-    await expect(page.getByRole('dialog')).toBeVisible();
+    await expect(page.locator('aside[role="dialog"]')).toBeVisible();
     const panelLightBtn = page.getByRole('button', { name: /Lights:/i });
     await expect(panelLightBtn).toBeVisible();
     const initialLabel = await panelLightBtn.innerText();
@@ -295,7 +295,7 @@ test.describe('The City I Remember — End-to-End Core Journeys', () => {
     await expect(page.getByText(/White Marble Courtyard Masjid/i)).toBeVisible();
     await expect(page.getByText(/The 7:15 Morning Blue Express/i)).toBeVisible();
     await page.getByRole('button', { name: /The Corner Streetlamp Where We Said Goodnight/i }).first().click();
-    await expect(page.getByRole('dialog')).toBeVisible();
+    await expect(page.locator('aside[role="dialog"]')).toBeVisible();
     await expect(page.getByText(/Photo Album · 1 \/ 2/i)).toBeVisible();
     await page.getByRole('button', { name: /Turn to next album page/i }).hover();
     await page.getByRole('button', { name: /Turn to next album page/i }).click();

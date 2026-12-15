@@ -28,26 +28,32 @@ export default async function handler(req: Request): Promise<Response> {
   if (supabaseUrl && supabaseAnon && memoryId) {
     try {
       // Strictly queries public_memories view so private/pending/hidden and anonymous authors never appear
-      const endpoint = `${supabaseUrl}/rest/v1/public_memories?id=eq.${encodeURIComponent(memoryId)}&select=id,title,story,event_year,privacy,buildings(district_id)&limit=1`;
-      const resp = await fetch(endpoint, {
-        headers: {
-          apikey: supabaseAnon,
-          Authorization: `Bearer ${supabaseAnon}`,
-        },
-      });
+      const endpoint = `${supabaseUrl}/rest/v1/public_memories?id=eq.${encodeURIComponent(memoryId)}&select=id,title,story,event_year,privacy&limit=1`;
+      const headers = {
+        apikey: supabaseAnon,
+        Authorization: `Bearer ${supabaseAnon}`,
+      };
+      const resp = await fetch(endpoint, { headers });
       if (resp.ok) {
         const rows = (await resp.json()) as {
           title?: string;
           story?: string;
           event_year?: number;
-          buildings?: { district_id?: string }[];
         }[];
         const row = rows[0];
         if (row?.title) {
           title = row.title;
           excerpt = (row.story ?? '').slice(0, 155);
           year = row.event_year ? String(row.event_year) : '';
-          district = row.buildings?.[0]?.district_id ?? 'city';
+
+          const bResp = await fetch(
+            `${supabaseUrl}/rest/v1/buildings?memory_id=eq.${encodeURIComponent(memoryId)}&select=district_id&limit=1`,
+            { headers }
+          );
+          if (bResp.ok) {
+            const bRows = (await bResp.json()) as { district_id?: string }[];
+            district = bRows[0]?.district_id ?? 'city';
+          }
         }
       }
     } catch {

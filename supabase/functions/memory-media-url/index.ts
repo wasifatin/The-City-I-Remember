@@ -32,6 +32,9 @@ Deno.serve(async (req) => {
       .from('media')
       .select('storage_path, memories!inner(status, privacy)')
       .eq('memory_id', memoryId)
+      .not('storage_path', 'is', null)
+      .order('created_at', { ascending: true })
+      .limit(1)
       .maybeSingle();
 
     const mem = mediaRow?.memories as { status?: string; privacy?: string } | undefined;

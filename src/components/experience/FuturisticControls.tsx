@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Camera, MessageCircle, Pause, Play, Sparkles, Star } from 'lucide-react';
+import { Box, Camera, Footprints, MessageCircle, Pause, Play, Sparkles, Star } from 'lucide-react';
+import { walkMode, useWalkMode } from '@/lib/walkMode';
+import { qualityTier, useQualityTier } from '@/lib/qualityTier';
 import { useCity } from '@/context/CityContext';
 import { futureFx, pickMemoryOfTheDay, publicMemoryBuildings, useFutureFx } from '@/lib/futureFx';
 
@@ -15,6 +17,9 @@ const btn =
 export const FuturisticControls: React.FC = () => {
   const { route, user, buildings, selectBuildingByMemoryId, createWizardOpen, listViewOpen } = useCity();
   const { neon, tour, guide, lastPet } = useFutureFx();
+  const { active: walking } = useWalkMode();
+  const { tier, notice: qualityNotice } = useQualityTier();
+  const realistic = tier === 'realistic';
   const [flash, setFlash] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const tourIndexRef = useRef(0);
@@ -27,6 +32,10 @@ export const FuturisticControls: React.FC = () => {
   useEffect(() => {
     if (lastPet) showToast(lastPet.text);
   }, [lastPet, showToast]);
+
+  useEffect(() => {
+    if (qualityNotice) showToast(qualityNotice.text);
+  }, [qualityNotice, showToast]);
 
   /* Guided City Tour: visits public memories one by one. */
   useEffect(() => {
@@ -126,7 +135,7 @@ export const FuturisticControls: React.FC = () => {
       <div
         role="toolbar"
         aria-label="City tools"
-        className="pointer-events-none fixed left-4 top-1/2 z-20 flex -translate-y-1/2 flex-col gap-2"
+        className="pointer-events-none fixed left-3 top-1/2 z-[28] flex -translate-y-1/2 flex-col gap-1.5 md:left-40 md:top-[8.2rem] md:translate-y-0 md:flex-row md:gap-2"
       >
         <button
           type="button"
@@ -142,11 +151,36 @@ export const FuturisticControls: React.FC = () => {
         <button
           type="button"
           className={btn}
+          aria-pressed={realistic}
+          aria-label={realistic ? 'Switch to standard graphics' : 'Switch to realistic graphics'}
+          title={realistic ? 'Realistic mode: on' : 'Realistic mode: off'}
+          data-active={realistic}
+          onClick={() => qualityTier.toggle()}
+        >
+          <Box size={18} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className={btn}
           aria-label="Open the Memory of the Day"
           title="Memory of the Day"
           onClick={memoryOfTheDay}
         >
           <Star size={18} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className={btn}
+          aria-pressed={walking}
+          aria-label={walking ? 'Leave walk mode' : 'Walk the city in third person'}
+          title={walking ? 'Leave walk mode (Esc)' : 'Walk mode (third person)'}
+          data-active={walking}
+          onClick={() => {
+            futureFx.setTour(false);
+            walkMode.toggle();
+          }}
+        >
+          <Footprints size={18} aria-hidden="true" />
         </button>
         <button
           type="button"

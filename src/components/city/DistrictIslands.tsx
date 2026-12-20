@@ -9,6 +9,7 @@ import {
   type PlotBridgeSpec,
 } from '@/config/expansionPlots';
 import { createCityTextureSet } from '@/components/city/cityTextures';
+import { usePbrMaterial } from '@/components/city/pbrMaterials';
 import { createVariantBuildingBlueprints } from '@/components/city/buildingBlueprints';
 import {
   BicycleRiders,
@@ -25,6 +26,7 @@ import type { CityBuilding, District, DistrictId } from '@/lib/api/types';
 
 interface DistrictIslandsProps {
   themeMode?: 'dark' | 'light';
+  isRainy?: boolean;
   districts: District[];
   buildings?: CityBuilding[];
   customPlots?: CustomPlot[];
@@ -74,6 +76,7 @@ const MOORED_BOATS: { pos: [number, number]; rot: number; driftAmp: number; phas
 
 export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
   themeMode = 'dark',
+  isRainy = false,
   districts,
   buildings = [],
   customPlots = [],
@@ -301,6 +304,51 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
   const dreamFp = DISTRICT_FOOTPRINTS['dream-district'];
   const quietFp = DISTRICT_FOOTPRINTS['quiet-gardens'];
 
+  // Optional real PBR surface sets (null unless files exist in public/assets/textures/ under realistic tier)
+  const pbrMasonryMat = usePbrMaterial('tex-brick', {
+    color: isLight ? '#8E9CA8' : '#657380',
+    roughness: 0.88,
+    repeat: [6, 1],
+    macroNoise: true,
+    macroStrength: 0.08,
+  });
+  const pbrCobbleMat = usePbrMaterial('tex-cobblestone', {
+    physical: isRainy,
+    clearcoat: isRainy ? 0.72 : 0,
+    clearcoatRoughness: isRainy ? 0.14 : 0.4,
+    color: isLight ? '#C8D1D9' : '#95A4B2',
+    roughness: isRainy ? 0.38 : 0.84,
+    metalness: isRainy ? 0.08 : 0.04,
+    worldSpaceUv: true,
+    worldUvScale: 0.34,
+    macroNoise: true,
+    macroStrength: 0.09,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const pbrGrassMat = usePbrMaterial('tex-grass', {
+    color: isLight ? '#6F9976' : '#55785D',
+    roughness: 0.94,
+    worldSpaceUv: true,
+    worldUvScale: 0.42,
+    macroNoise: true,
+    macroStrength: 0.11,
+  });
+  const pbrSandMat = usePbrMaterial('tex-sand', {
+    color: isLight ? '#D4BF99' : '#BFA882',
+    roughness: 0.92,
+    worldSpaceUv: true,
+    worldUvScale: 0.55,
+    macroNoise: true,
+    macroStrength: 0.09,
+  });
+  const pbrWoodBridgeMat = usePbrMaterial('tex-wood', {
+    color: isLight ? '#9E7554' : '#6F523C',
+    roughness: 0.84,
+    repeat: [2, 2],
+  });
+
   return (
     <group>
       {/* Terraced Stepped Masonry District Islands */}
@@ -312,27 +360,32 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
         return (
           <group key={district.id} position={[fp.centerX, 0, fp.centerZ]}>
             {/* Smooth Terraced Harbor Seawall Base Cliff */}
-            <mesh position={[0, -0.06, 0]} receiveShadow>
+            <mesh position={[0, -0.06, 0]} receiveShadow material={pbrMasonryMat ?? undefined}>
               <cylinderGeometry args={[fp.radius + 0.65, fp.radius + 1.15, 0.34, 24]} />
-              <meshStandardMaterial
-                map={textures?.masonryMap ?? null}
-                color={isLight ? '#7E8D9B' : '#5B6975'}
-                roughness={0.88}
-              />
+              {!pbrMasonryMat && (
+                <meshStandardMaterial
+                  map={textures?.masonryMap ?? null}
+                  color={isLight ? '#7E8D9B' : '#5B6975'}
+                  roughness={0.88}
+                />
+              )}
             </mesh>
             {/* Mid Retaining Quay Rim */}
-            <mesh position={[0, 0.12, 0]} receiveShadow>
+            <mesh position={[0, 0.12, 0]} receiveShadow material={pbrMasonryMat ?? undefined}>
               <cylinderGeometry args={[fp.radius + 0.25, fp.radius + 0.52, 0.18, 24]} />
-              <meshStandardMaterial
-                map={textures?.masonryMap ?? null}
-                color={isLight ? '#A6B4C0' : '#84929E'}
-                roughness={0.84}
-              />
+              {!pbrMasonryMat && (
+                <meshStandardMaterial
+                  map={textures?.masonryMap ?? null}
+                  color={isLight ? '#A6B4C0' : '#84929E'}
+                  roughness={0.84}
+                />
+              )}
             </mesh>
             {/* Smooth Cobblestone Street Deck (Top at y=0.28) */}
             <mesh
               position={[0, 0.21, 0]}
               receiveShadow
+              material={pbrCobbleMat ?? undefined}
               onClick={(e) => {
                 e.stopPropagation();
                 if (e.delta > 6) return;
@@ -340,20 +393,22 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
               }}
             >
               <cylinderGeometry args={[fp.radius, fp.radius + 0.16, 0.14, 24]} />
-              <meshStandardMaterial
-                map={textures?.cobbleMap ?? null}
-                color={
-                  isLight
-                    ? isActive
-                      ? '#DCE2E7'
-                      : '#C4CDD5'
-                    : isActive
-                      ? '#A6B5C2'
-                      : '#8594A2'
-                }
-                roughness={0.82}
-                metalness={0.04}
-              />
+              {!pbrCobbleMat && (
+                <meshStandardMaterial
+                  map={textures?.cobbleMap ?? null}
+                  color={
+                    isLight
+                      ? isActive
+                        ? '#DCE2E7'
+                        : '#C4CDD5'
+                      : isActive
+                        ? '#A6B5C2'
+                        : '#8594A2'
+                  }
+                  roughness={0.82}
+                  metalness={0.04}
+                />
+              )}
             </mesh>
 
             {/* District Perimeter Gold/Stone Accent Curb */}
@@ -374,6 +429,7 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
             <mesh
               position={[0, 0.286, 0]}
               receiveShadow
+              material={pbrCobbleMat ?? undefined}
               onClick={(e) => {
                 e.stopPropagation();
                 if (e.delta > 6) return;
@@ -381,18 +437,21 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
               }}
             >
               <boxGeometry args={[fp.radius * 1.72, 0.024, fp.roadHalfWidth * 2]} />
-              <meshStandardMaterial
-                map={textures?.cobbleMap ?? null}
-                color={isLight ? '#CDD5DC' : '#A6B3BE'}
-                roughness={0.85}
-                polygonOffset
-                polygonOffsetFactor={-1}
-                polygonOffsetUnits={-1}
-              />
+              {!pbrCobbleMat && (
+                <meshStandardMaterial
+                  map={textures?.cobbleMap ?? null}
+                  color={isLight ? '#CDD5DC' : '#A6B3BE'}
+                  roughness={0.85}
+                  polygonOffset
+                  polygonOffsetFactor={-1}
+                  polygonOffsetUnits={-1}
+                />
+              )}
             </mesh>
             <mesh
               position={[0, 0.292, 0]}
               receiveShadow
+              material={pbrCobbleMat ?? undefined}
               onClick={(e) => {
                 e.stopPropagation();
                 if (e.delta > 6) return;
@@ -400,14 +459,16 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
               }}
             >
               <boxGeometry args={[fp.roadHalfWidth * 2, 0.024, fp.radius * 1.72]} />
-              <meshStandardMaterial
-                map={textures?.cobbleMap ?? null}
-                color={isLight ? '#D2DAE1' : '#AAB7C2'}
-                roughness={0.85}
-                polygonOffset
-                polygonOffsetFactor={-2}
-                polygonOffsetUnits={-2}
-              />
+              {!pbrCobbleMat && (
+                <meshStandardMaterial
+                  map={textures?.cobbleMap ?? null}
+                  color={isLight ? '#D2DAE1' : '#AAB7C2'}
+                  roughness={0.85}
+                  polygonOffset
+                  polygonOffsetFactor={-2}
+                  polygonOffsetUnits={-2}
+                />
+              )}
             </mesh>
 
             <pointLight
@@ -428,21 +489,25 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
           e.stopPropagation();
         }}
       >
-        <mesh position={[0, -0.06, 0]} receiveShadow>
+        <mesh position={[0, -0.06, 0]} receiveShadow material={pbrMasonryMat ?? undefined}>
           <boxGeometry args={[10.8, 0.34, 9.6]} />
-          <meshStandardMaterial
-            map={textures?.masonryMap ?? null}
-            color={isLight ? '#8E9CA8' : '#657380'}
-            roughness={0.88}
-          />
+          {!pbrMasonryMat && (
+            <meshStandardMaterial
+              map={textures?.masonryMap ?? null}
+              color={isLight ? '#8E9CA8' : '#657380'}
+              roughness={0.88}
+            />
+          )}
         </mesh>
-        <mesh position={[0, 0.21, 0]} receiveShadow>
+        <mesh position={[0, 0.21, 0]} receiveShadow material={pbrCobbleMat ?? undefined}>
           <boxGeometry args={[10.2, 0.14, 9.0]} />
-          <meshStandardMaterial
-            map={textures?.cobbleMap ?? null}
-            color={isLight ? '#C9D2DA' : '#9EAAB5'}
-            roughness={0.84}
-          />
+          {!pbrCobbleMat && (
+            <meshStandardMaterial
+              map={textures?.cobbleMap ?? null}
+              color={isLight ? '#C9D2DA' : '#9EAAB5'}
+              roughness={0.84}
+            />
+          )}
         </mesh>
 
         {/* Central Memory Plaza Hero 3-Tier Classical Waterfall Fountain (Picture #5) */}
@@ -491,9 +556,9 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
 
       {/* Harbor Sandbar Islet with Realistic Palm Tree & Warm Lantern */}
       <group position={[-0.5, 0.08, 6.2]}>
-        <mesh receiveShadow>
+        <mesh receiveShadow material={pbrSandMat ?? undefined}>
           <cylinderGeometry args={[1.65, 2.08, 0.22, 24]} />
-          <meshStandardMaterial color="#C8B18B" roughness={0.92} />
+          {!pbrSandMat && <meshStandardMaterial color="#C8B18B" roughness={0.92} />}
         </mesh>
         {/* Slightly curved leaning palm trunk */}
         <mesh position={[-0.42, 0.36, -0.28]} rotation={[0.08, 0, -0.14]} castShadow>
@@ -795,6 +860,7 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
             key={`lawn-c-${idx}`}
             position={[gx, 0.015, gz]}
             receiveShadow
+            material={pbrGrassMat ?? undefined}
             onClick={(e) => {
               e.stopPropagation();
               if (e.delta > 6) return;
@@ -802,7 +868,7 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
             }}
           >
             <boxGeometry args={[4.4, 0.024, 4.4]} />
-            <meshStandardMaterial color={isLight ? '#5C8565' : '#4B6A53'} roughness={0.92} />
+            {!pbrGrassMat && <meshStandardMaterial color={isLight ? '#5C8565' : '#4B6A53'} roughness={0.92} />}
           </mesh>
         ))}
       </group>
@@ -819,6 +885,7 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
             key={`lawn-b-${idx}`}
             position={[gx, 0.015, gz]}
             receiveShadow
+            material={pbrGrassMat ?? undefined}
             onClick={(e) => {
               e.stopPropagation();
               if (e.delta > 6) return;
@@ -826,18 +893,20 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
             }}
           >
             <boxGeometry args={[4.6, 0.024, 4.6]} />
-            <meshStandardMaterial
-              color={
-                isLight
-                  ? idx % 2 === 0
-                    ? '#628F6B'
-                    : '#578260'
-                  : idx % 2 === 0
-                    ? '#53745B'
-                    : '#4A6852'
-              }
-              roughness={0.92}
-            />
+            {!pbrGrassMat && (
+              <meshStandardMaterial
+                color={
+                  isLight
+                    ? idx % 2 === 0
+                      ? '#628F6B'
+                      : '#578260'
+                    : idx % 2 === 0
+                      ? '#53745B'
+                      : '#4A6852'
+                }
+                roughness={0.92}
+              />
+            )}
           </mesh>
         ))}
         <mesh position={[0, 0.12, 0]}>
@@ -918,6 +987,7 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
             key={`lawn-q-${idx}`}
             position={[gx, 0.015, gz]}
             receiveShadow
+            material={pbrGrassMat ?? undefined}
             onClick={(e) => {
               e.stopPropagation();
               if (e.delta > 6) return;
@@ -925,7 +995,7 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
             }}
           >
             <boxGeometry args={[4.6, 0.024, 4.6]} />
-            <meshStandardMaterial color={isLight ? '#5C8A68' : '#4D6E56'} roughness={0.92} />
+            {!pbrGrassMat && <meshStandardMaterial color={isLight ? '#5C8A68' : '#4D6E56'} roughness={0.92} />}
           </mesh>
         ))}
         <LivingWaterfallFountain
@@ -1044,13 +1114,20 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
 
               return (
                 <group key={si} position={[px, py, pz]} rotation={[0, angle, 0]}>
-                  <mesh rotation={[-pitch, 0, 0]} receiveShadow castShadow>
+                  <mesh
+                    rotation={[-pitch, 0, 0]}
+                    receiveShadow
+                    castShadow
+                    material={(isWood ? pbrWoodBridgeMat : pbrCobbleMat) ?? undefined}
+                  >
                     <boxGeometry args={[1.65, 0.13, segLen]} />
-                    <meshStandardMaterial
-                      map={isWood ? null : textures?.cobbleMap ?? null}
-                      color={deckColor}
-                      roughness={isWood ? 0.86 : 0.78}
-                    />
+                    {!(isWood ? pbrWoodBridgeMat : pbrCobbleMat) && (
+                      <meshStandardMaterial
+                        map={isWood ? null : textures?.cobbleMap ?? null}
+                        color={deckColor}
+                        roughness={isWood ? 0.86 : 0.78}
+                      />
+                    )}
                   </mesh>
                   <mesh position={[-0.76, 0.14, 0]} rotation={[-pitch, 0, 0]}>
                     <boxGeometry args={[0.13, 0.16, segLen]} />

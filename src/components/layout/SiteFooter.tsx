@@ -7,7 +7,7 @@ export const SiteFooter: React.FC<{ compact?: boolean }> = ({ compact = false })
   const links: {
     label: string;
     shortLabel: string;
-    to: '/about' | '/privacy' | '/terms' | '/guidelines' | '/contact' | '/support';
+    to: '/about' | '/privacy' | '/terms' | '/guidelines' | '/contact' | '/support' | '/credits';
   }[] = [
     { label: 'About', shortLabel: 'About', to: '/about' },
     { label: 'Privacy Policy', shortLabel: 'Privacy', to: '/privacy' },
@@ -15,6 +15,7 @@ export const SiteFooter: React.FC<{ compact?: boolean }> = ({ compact = false })
     { label: 'Community Guidelines', shortLabel: 'Guidelines', to: '/guidelines' },
     { label: 'Remove Content / Contact', shortLabel: 'Contact', to: '/contact' },
     { label: 'Support Resources', shortLabel: 'Support', to: '/support' },
+    { label: 'Asset Credits', shortLabel: 'Credits', to: '/credits' },
   ];
 
   if (compact) {

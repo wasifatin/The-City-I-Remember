@@ -8,6 +8,7 @@ import { EntranceSequence } from '@/components/experience/EntranceSequence';
 import { FloatingCityHud } from '@/components/experience/FloatingCityHud';
 import { FuturisticControls } from '@/components/experience/FuturisticControls';
 import { AriaGuide } from '@/components/experience/AriaGuide';
+import { WalkModeHud } from '@/components/experience/WalkModeHud';
 import { DiscoverPanel } from '@/components/explore/DiscoverPanel';
 import { StoryPanel } from '@/components/story/StoryPanel';
 
@@ -112,7 +113,8 @@ const CityWorkspace: React.FC = () => {
     route === '/terms' ||
     route === '/guidelines' ||
     route === '/contact' ||
-    route === '/support';
+    route === '/support' ||
+    route === '/credits';
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-midnight text-cream">
@@ -166,6 +168,7 @@ const CityWorkspace: React.FC = () => {
         <FloatingCityHud />
         <FuturisticControls />
         <AriaGuide />
+        <WalkModeHud />
         {discoverOpen && <DiscoverPanel />}
 
         <ErrorBoundary scope="route-view" onFallbackHome={() => navigate('/')}>

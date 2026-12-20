@@ -59,6 +59,10 @@ export const ARIA_DEMO_FAQ: Array<{ q: string; a: string; actionId?: AriaActionI
     q: 'Can I pet the animals?',
     a: 'Yes! Tap a cat, dog, cow, or goat roaming the districts to pet it, or tap a pigeon to watch the flock take flight.',
   },
+  {
+    q: 'What does Realistic mode do?',
+    a: 'Toggle Realistic on the left toolbar (cube icon) to load photoreal PBR textures, HDRI skies, and glTF models whenever assets are installed. If an asset is missing or on a phone, the lightweight procedural city renders automatically.',
+  },
 ];
 
 export const ARIA_BLANK_CITY_FAQ: Array<{
@@ -88,6 +92,10 @@ export const ARIA_BLANK_CITY_FAQ: Array<{
   {
     q: 'Can I clear and restart?',
     a: 'Yes! Open Customize Plot and click Clear Whole Plot at the bottom whenever you want to wipe everything back to 1 clean blank plot.',
+  },
+  {
+    q: 'What does Realistic mode do?',
+    a: 'Toggle Realistic on the left toolbar (cube icon) to load photoreal PBR textures, HDRI skies, and glTF models whenever assets are installed. Missing assets safely fall back to the built-in look.',
   },
 ];
 

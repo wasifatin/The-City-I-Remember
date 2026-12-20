@@ -9,12 +9,17 @@ import {
   type BuildingVariantKey,
 } from '@/components/city/buildingBlueprints';
 import { createCityTextureSet } from '@/components/city/cityTextures';
+import { usePbrMaterial } from '@/components/city/pbrMaterials';
+import { RealModel, useAssetAvailable, type RealModelInstance } from '@/components/city/RealModel';
+import { getBuildingAssetId, getModelFootprintRadius } from '@/config/assetManifest';
+import { useQualityTier } from '@/lib/qualityTier';
 import { hashString } from '@/lib/cityLayout';
 import type { CityBuilding, DistrictId } from '@/lib/api/types';
 
 interface BatchProps {
   themeMode: 'dark' | 'light';
   variantKey: BuildingVariantKey;
+  useLowLod?: boolean;
   items: CityBuilding[];
   blueprint: BuildingBlueprint;
   plasterMap: THREE.CanvasTexture | null;
@@ -41,6 +46,7 @@ interface BatchProps {
 const BuildingTypeBatch: React.FC<BatchProps> = ({
   themeMode,
   items,
+  useLowLod = true,
   blueprint,
   plasterMap,
   clapboardMap,
@@ -244,39 +250,136 @@ const BuildingTypeBatch: React.FC<BatchProps> = ({
     }
   };
 
+  const { tier } = useQualityTier();
+  const assetId = items.length > 0 ? getBuildingAssetId(items[0].buildingType) : null;
+  const realAvailability = useAssetAvailable(tier === 'realistic' ? assetId : null);
+  const useRealModel =
+    tier === 'realistic' && assetId !== null && (realAvailability.high || realAvailability.low);
+
+  const realInstances = useMemo<RealModelInstance[]>(() => {
+    if (!useRealModel) return [];
+    const rise = Math.max(0.05, Math.min(1, revealProgress));
+    return items.map((b) => {
+      const inRange =
+        !timeTravelActive || (b.eventYear >= timeTravelRange[0] && b.eventYear <= timeTravelRange[1]);
+      const baseScale = (b.scale || 1) * (inRange ? 1 : 0.45);
+      return {
+        position: [b.posX, 0.285, b.posZ],
+        rotation: [0, b.rotationY, 0],
+        scale: [baseScale, baseScale * rise, baseScale],
+      };
+    });
+  }, [useRealModel, items, revealProgress, timeTravelActive, timeTravelRange]);
+
+  const wallPbrMat = usePbrMaterial(blueprint.useClapboard ? 'tex-wood' : 'tex-plaster', {
+    enabled: !useRealModel,
+    roughness: blueprint.useClapboard ? 0.78 : 0.72,
+    metalness: 0.08,
+    repeat: [2, 2],
+    normalScale: 1.0,
+    envMapIntensity: themeMode === 'light' ? 0.9 : 0.65,
+  });
+  const roofPbrMat = usePbrMaterial('tex-roof-tiles', {
+    enabled: !useRealModel && !blueprint.useAwningStripe,
+    roughness: 0.52,
+    metalness: 0.2,
+    repeat: [3, 3],
+    normalScale: 1.15,
+    envMapIntensity: themeMode === 'light' ? 1.0 : 0.75,
+  });
+
   if (items.length === 0) return null;
+
+  if (useRealModel && assetId) {
+    const hitRadius = getModelFootprintRadius(assetId, 0.9);
+    return (
+      <group>
+        <RealModel
+          id={assetId}
+          instances={realInstances}
+          useLowLod={useLowLod}
+          castShadow
+          receiveShadow
+          fallback={null}
+        />
+        {items.map((b) => {
+          const s = b.scale || 1;
+          return (
+            <mesh
+              key={`hit-${b.id}`}
+              position={[b.posX, 0.285 + s * 0.85, b.posZ]}
+              onPointerOver={(e) => {
+                if (dimCity) return;
+                e.stopPropagation();
+                document.body.style.cursor = 'pointer';
+                onHoverEnter(b.id);
+              }}
+              onPointerOut={(e) => {
+                e.stopPropagation();
+                document.body.style.cursor = 'auto';
+                onHoverLeave();
+              }}
+              onClick={(e) => {
+                if (dimCity) return;
+                e.stopPropagation();
+                if (e.delta > 6) return;
+                if (lightSwitchMode) onToggleLight(b.id);
+                else {
+                  onEnsureLit(b.id);
+                  onSelect(b.memoryId);
+                }
+              }}
+            >
+              <cylinderGeometry args={[hitRadius * s, hitRadius * s, s * 1.7, 10]} />
+              <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+            </mesh>
+          );
+        })}
+      </group>
+    );
+  }
 
   return (
     <group>
       <instancedMesh
         ref={wallsRef}
         args={[blueprint.walls, undefined, items.length]}
+        material={wallPbrMat ?? undefined}
         castShadow
         receiveShadow
         onPointerMove={handlePointerMove}
         onPointerOut={handlePointerOut}
         onClick={handleClick}
       >
-        <meshStandardMaterial
-          map={blueprint.useClapboard ? clapboardMap : plasterMap}
-          roughness={0.7}
-          metalness={0.1}
-        />
+        {!wallPbrMat && (
+          <meshStandardMaterial
+            map={blueprint.useClapboard ? clapboardMap : plasterMap}
+            bumpMap={blueprint.useClapboard ? clapboardMap : plasterMap}
+            bumpScale={0.9}
+            roughness={0.7}
+            metalness={0.1}
+          />
+        )}
       </instancedMesh>
 
       <instancedMesh
         ref={roofRef}
         args={[blueprint.roof, undefined, items.length]}
+        material={roofPbrMat ?? undefined}
         castShadow
         onPointerMove={handlePointerMove}
         onPointerOut={handlePointerOut}
         onClick={handleClick}
       >
-        <meshStandardMaterial
-          map={blueprint.useAwningStripe ? awningStripeMap : roofTileMap}
-          roughness={0.48}
-          metalness={0.26}
-        />
+        {!roofPbrMat && (
+          <meshStandardMaterial
+            map={blueprint.useAwningStripe ? awningStripeMap : roofTileMap}
+            bumpMap={blueprint.useAwningStripe ? awningStripeMap : roofTileMap}
+            bumpScale={1.2}
+            roughness={0.48}
+            metalness={0.26}
+          />
+        )}
       </instancedMesh>
 
       {blueprint.accent && (
@@ -307,6 +410,7 @@ const BuildingTypeBatch: React.FC<BatchProps> = ({
 
 interface InstancedCityBuildingsProps {
   themeMode?: 'dark' | 'light';
+  useLowLod?: boolean;
   buildings: CityBuilding[];
   selectedMemoryId: string | null;
   hoveredBuildingId: string | null;
@@ -328,6 +432,7 @@ interface InstancedCityBuildingsProps {
 
 export const InstancedCityBuildings: React.FC<InstancedCityBuildingsProps> = ({
   themeMode = 'dark',
+  useLowLod = true,
   buildings,
   selectedMemoryId,
   hoveredBuildingId,
@@ -466,6 +571,7 @@ export const InstancedCityBuildings: React.FC<InstancedCityBuildingsProps> = ({
       {Array.from(grouped.entries()).map(([variantKey, items]) => (
         <BuildingTypeBatch
           themeMode={themeMode}
+          useLowLod={useLowLod}
           key={variantKey}
           variantKey={variantKey}
           items={items}

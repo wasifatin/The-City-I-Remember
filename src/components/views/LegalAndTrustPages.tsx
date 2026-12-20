@@ -4,6 +4,62 @@ import { CARE_HELPLINES } from '@/config/collectionsConfig';
 import { useCity } from '@/context/CityContext';
 import { submitContactRequest } from '@/lib/api/cityApi';
 import { SiteFooter } from '@/components/layout/SiteFooter';
+import creditsMarkdown from '../../../CREDITS.md?raw';
+
+function parseCreditRows(markdown: string): string[][] {
+  return markdown
+    .split(/\r?\n/)
+    .filter(
+      (line) =>
+        line.startsWith('|') &&
+        !line.includes('---') &&
+        !line.startsWith('| Asset Name') &&
+        !line.startsWith('| Asset |')
+    )
+    .map((line) =>
+      line
+        .split('|')
+        .slice(1, -1)
+        .map((cell) => cell.trim())
+    )
+    .filter((cells) => cells.length >= 4)
+    .map((cells) => {
+      if (cells.length === 4) {
+        // Normalize auto-generated 4-column rows: | Asset | Author | [Label](url) | Licence |
+        return [cells[0], 'public/assets/', cells[1], cells[2], cells[3], 'Auto-fetched CC0'];
+      }
+      return cells;
+    });
+}
+
+function renderSourceCell(raw: string) {
+  const mdLink = raw.match(/^\[([^\]]+)\]\((https?:\/\/[^)]+)\)$/);
+  if (mdLink) {
+    return (
+      <a
+        href={mdLink[2]}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-gold underline underline-offset-2"
+      >
+        {mdLink[1]}
+      </a>
+    );
+  }
+  if (raw.startsWith('http')) {
+    return (
+      <a
+        href={raw}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-gold underline underline-offset-2"
+      >
+        {raw}
+      </a>
+    );
+  }
+  return raw;
+}
 
 const DraftReviewNotice: React.FC<{ fieldsToCustomize: string }> = ({
   fieldsToCustomize,
@@ -41,7 +97,8 @@ export const LegalAndTrustPages: React.FC = () => {
     route === '/terms' ||
     route === '/guidelines' ||
     route === '/contact' ||
-    route === '/support';
+    route === '/support' ||
+    route === '/credits';
 
   if (!isLegalRoute) return null;
 
@@ -412,6 +469,55 @@ export const LegalAndTrustPages: React.FC = () => {
                   </li>
                 ))}
               </ul>
+            </>
+          )}
+
+          {route === '/credits' && (
+            <>
+              <header className="space-y-2 border-b border-gold/20 pb-5">
+                <p className="inline-flex items-center gap-1.5 font-ui-label text-xs uppercase tracking-[0.18em] text-gold">
+                  <Scale className="h-3.5 w-3.5" />
+                  Asset Attributions
+                </p>
+                <h1 id="legal-page-heading" className="font-serif-editorial text-4xl text-cream">
+                  Credits &amp; Open Licences
+                </h1>
+              </header>
+
+              <p className="text-sm leading-relaxed text-cream/90">
+                Optional Realistic mode assets are sourced strictly under CC0, CC-BY (attributed below), MIT / Apache-2.0 runtime decoders, or Mixamo in-app usage terms. NonCommercial (NC) and No-Derivatives (ND) assets are never permitted.
+              </p>
+
+              <div className="overflow-x-auto rounded-xl border border-gold/20">
+                <table className="w-full min-w-[600px] border-collapse text-left text-xs">
+                  <thead className="bg-gold/10 font-ui-label uppercase tracking-wider text-gold">
+                    <tr>
+                      <th className="px-3 py-2.5">Asset</th>
+                      <th className="px-3 py-2.5">Path</th>
+                      <th className="px-3 py-2.5">Author</th>
+                      <th className="px-3 py-2.5">Source</th>
+                      <th className="px-3 py-2.5">Licence</th>
+                      <th className="px-3 py-2.5">Notes</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gold/10 text-cream/85">
+                    {parseCreditRows(creditsMarkdown).map((cells, idx) => (
+                      <tr key={`${cells[0]}-${idx}`} className="align-top">
+                        <td className="px-3 py-2.5 font-medium text-cream">{cells[0]}</td>
+                        <td className="px-3 py-2.5 font-mono text-[11px] text-muted-blue">
+                          {cells[1].replace(/`/g, '')}
+                        </td>
+                        <td className="px-3 py-2.5">{cells[2]}</td>
+                        <td className="px-3 py-2.5 break-all">
+                          {renderSourceCell(cells[3])}
+                        </td>
+                        <td className="px-3 py-2.5">{cells[4]}</td>
+                        <td className="px-3 py-2.5 text-muted-blue">{cells[5] ?? ''}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </>
           )}
         </article>

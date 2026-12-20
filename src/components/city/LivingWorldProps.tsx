@@ -3,6 +3,17 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { DISTRICT_FOOTPRINTS } from '@/config/cityDistricts';
 import { computeBridgeDeckY, type PlotBridgeSpec } from '@/config/expansionPlots';
+import { RealModel, useAssetAvailable, type RealModelInstance } from '@/components/city/RealModel';
+import {
+  AnimatedGlbActor,
+  MAX_ANIMATED_CITIZENS,
+  MAX_ANIMATED_DISTANCE,
+  shouldUseAnimatedRig,
+  type RigClipIntent,
+} from '@/components/city/AnimatedGlbActor';
+import { generateStreetProps } from '@/components/city/streetProps';
+import { useQualityTier } from '@/lib/qualityTier';
+import type { AssetId } from '@/config/assetManifest';
 import type { CityBuilding, DistrictId } from '@/lib/api/types';
 
 const NOOP_RAYCAST: THREE.Object3D['raycast'] = () => {};
@@ -461,6 +472,18 @@ export const InteractiveStreetLanterns: React.FC<{
   onSelectMemory,
 }) => {
   const isLight = themeMode === 'light';
+  const { tier } = useQualityTier();
+  const lampAvail = useAssetAvailable(tier === 'realistic' ? 'lamp' : null);
+  const useRealLamps = tier === 'realistic' && (lampAvail.high || lampAvail.low);
+  const lampInstances = useMemo<RealModelInstance[]>(
+    () =>
+      lanterns.map((l) => ({
+        position: [l.x, 0.29, l.z],
+        rotation: [0, 0, 0],
+        scale: 1,
+      })),
+    [lanterns]
+  );
   const postGeom = useMemo(() => createTurnedLampPostGeometry(), []);
 
   useEffect(() => {
@@ -471,18 +494,54 @@ export const InteractiveStreetLanterns: React.FC<{
 
   return (
     <group>
-      {lanterns.map((lantern) => (
-        <SingleLantern3D
-          key={lantern.id}
-          lantern={lantern}
-          lit={elementLights[lantern.id] ?? true}
-          isLight={isLight}
-          lightSwitchMode={lightSwitchMode}
-          postGeom={postGeom}
-          onToggleLight={onToggleLight}
-          onSelectMemory={onSelectMemory}
-        />
-      ))}
+      {useRealLamps ? (
+        <>
+          <RealModel
+            id="lamp"
+            instances={lampInstances}
+            castShadow
+            receiveShadow
+            fallback={null}
+          />
+          {lanterns.map((lantern) => {
+            const lit = elementLights[lantern.id] ?? true;
+            return (
+              <group key={lantern.id} position={[lantern.x, 0.29, lantern.z]}>
+                {lit && !isLight && (
+                  <pointLight position={[0, 1.75, 0]} color="#FFE2A8" intensity={1.1} distance={6.5} decay={2} />
+                )}
+                <mesh
+                  position={[0, 1.15, 0]}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (lightSwitchMode || !onSelectMemory) {
+                      onToggleLight(lantern.id);
+                      return;
+                    }
+                    onSelectMemory(`elem-${lantern.id}`);
+                  }}
+                >
+                  <cylinderGeometry args={[0.38, 0.38, 2.3, 8]} />
+                  <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+                </mesh>
+              </group>
+            );
+          })}
+        </>
+      ) : (
+        lanterns.map((lantern) => (
+          <SingleLantern3D
+            key={lantern.id}
+            lantern={lantern}
+            lit={elementLights[lantern.id] ?? true}
+            isLight={isLight}
+            lightSwitchMode={lightSwitchMode}
+            postGeom={postGeom}
+            onToggleLight={onToggleLight}
+            onSelectMemory={onSelectMemory}
+          />
+        ))
+      )}
     </group>
   );
 };
@@ -771,18 +830,124 @@ export const LivingTreesAndWind: React.FC<{
     mesh.instanceMatrix.needsUpdate = true;
   });
 
+  const { tier, isMobile } = useQualityTier();
+  const isRealistic = tier === 'realistic';
+  const maxVeg = <T,>(arr: T[]): T[] => (isMobile ? arr.filter((_, idx) => idx % 2 === 0) : arr);
+  const pineAvail = useAssetAvailable(isRealistic ? 'tree-pine' : null);
+  const oakAvail = useAssetAvailable(isRealistic ? 'tree-oak' : null);
+  const genericTreeAvail = useAssetAvailable(isRealistic ? 'tree' : null);
+  const pineAssetId = pineAvail.high || pineAvail.low ? 'tree-pine' : genericTreeAvail.high || genericTreeAvail.low ? 'tree' : null;
+  const oakAssetId = oakAvail.high || oakAvail.low ? 'tree-oak' : genericTreeAvail.high || genericTreeAvail.low ? 'tree' : null;
+  const useRealPine = isRealistic && pineAssetId !== null;
+  const useRealOak = isRealistic && oakAssetId !== null;
+  const { bushes, flowers, rocks } = useMemo(() => generateStreetProps(), []);
+  const vegetation = useMemo(
+    () => ({
+      pine: trees
+        .filter((t) => t.species === 0)
+        .filter((_, idx) => !isMobile || idx % 2 === 0)
+        .map<RealModelInstance>((t) => ({
+          position: [t.x, 0.29, t.z],
+          rotation: [0, t.phase, 0],
+          scale: t.scale,
+        })),
+      oak: trees
+        .filter((t) => t.species !== 0)
+        .filter((_, idx) => !isMobile || idx % 2 === 0)
+        .map<RealModelInstance>((t) => ({
+          position: [t.x, 0.29, t.z],
+          rotation: [0, t.phase, 0],
+          scale: t.scale,
+        })),
+      bushes: maxVeg(bushes).map<RealModelInstance>((v) => ({
+        position: [v.x, 0.29, v.z],
+        rotation: [0, v.yaw, 0],
+        scale: v.scale ?? 1,
+      })),
+      flowers: maxVeg(flowers).map<RealModelInstance>((v) => ({
+        position: [v.x, 0.29, v.z],
+        rotation: [0, v.yaw, 0],
+        scale: v.scale ?? 1,
+      })),
+      rocks: maxVeg(rocks).map<RealModelInstance>((v) => ({
+        position: [v.x, 0.29, v.z],
+        rotation: [0, v.yaw, 0],
+        scale: v.scale ?? 1,
+      })),
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [trees, bushes, flowers, rocks, isMobile]
+  );
+
   return (
     <group>
-      {trees.map((tree, idx) => (
-        <SingleWindTree3D
-          key={idx}
-          tree={tree}
-          trunkGeom={trunkGeom}
-          reducedMotion={reducedMotion}
-          calmMode={calmMode}
-          onSelectMemory={onSelectMemory}
+      {useRealPine && pineAssetId ? (
+        <RealModel
+          id={pineAssetId}
+          instances={vegetation.pine}
+          windSway
+          reducedMotion={reducedMotion || calmMode}
+          castShadow
+          receiveShadow
+          fallback={null}
         />
-      ))}
+      ) : (
+        trees
+          .filter((tree) => tree.species === 0)
+          .map((tree, idx) => (
+            <SingleWindTree3D
+              key={`pine-${idx}`}
+              tree={tree}
+              trunkGeom={trunkGeom}
+              reducedMotion={reducedMotion}
+              calmMode={calmMode}
+              onSelectMemory={onSelectMemory}
+            />
+          ))
+      )}
+
+      {useRealOak && oakAssetId ? (
+        <RealModel
+          id={oakAssetId}
+          instances={vegetation.oak}
+          windSway
+          reducedMotion={reducedMotion || calmMode}
+          castShadow
+          receiveShadow
+          fallback={null}
+        />
+      ) : (
+        trees
+          .filter((tree) => tree.species !== 0)
+          .map((tree, idx) => (
+            <SingleWindTree3D
+              key={`oak-${idx}`}
+              tree={tree}
+              trunkGeom={trunkGeom}
+              reducedMotion={reducedMotion}
+              calmMode={calmMode}
+              onSelectMemory={onSelectMemory}
+            />
+          ))
+      )}
+
+      {/* Optional instanced bushes, flowers, and rocks (render when GLBs exist in realistic tier) */}
+      <RealModel
+        id="bush"
+        instances={vegetation.bushes}
+        windSway
+        reducedMotion={reducedMotion || calmMode}
+        fallback={null}
+      />
+      <RealModel
+        id="flowers"
+        instances={vegetation.flowers}
+        windSway
+        reducedMotion={reducedMotion || calmMode}
+        castShadow={false}
+        fallback={null}
+      />
+      <RealModel id="rock" instances={vegetation.rocks} fallback={null} />
 
       <instancedMesh
         ref={leafMeshRef}
@@ -1753,12 +1918,39 @@ export function buildCitizenActors(
   return [...baseActors, groveStroller, plazaStationCrosser, ...customBridgeActors];
 }
 
+const CITIZEN_ASSET_IDS: readonly AssetId[] = [
+  'citizen-01',
+  'citizen-02',
+  'citizen-03',
+  'citizen-04',
+  'citizen-05',
+  'citizen-06',
+];
+
 export const WalkingCitizens: React.FC<{
   buildings?: CityBuilding[];
   customBridges?: PlotBridgeSpec[];
   reducedMotion: boolean;
   onSelectMemory?: (memoryId: string) => void;
 }> = ({ buildings = [], customBridges = [], reducedMotion, onSelectMemory }) => {
+  const { tier } = useQualityTier();
+  const isRealistic = tier === 'realistic';
+  const c0 = useAssetAvailable(isRealistic ? 'citizen-01' : null);
+  const c1 = useAssetAvailable(isRealistic ? 'citizen-02' : null);
+  const c2 = useAssetAvailable(isRealistic ? 'citizen-03' : null);
+  const c3 = useAssetAvailable(isRealistic ? 'citizen-04' : null);
+  const c4 = useAssetAvailable(isRealistic ? 'citizen-05' : null);
+  const c5 = useAssetAvailable(isRealistic ? 'citizen-06' : null);
+  const citizenAvail = [
+    c0.high || c0.low,
+    c1.high || c1.low,
+    c2.high || c2.low,
+    c3.high || c3.low,
+    c4.high || c4.low,
+    c5.high || c5.low,
+  ];
+  const anyRealCitizen = isRealistic && citizenAvail.some(Boolean);
+
   const actors = useMemo(
     () => buildCitizenActors(buildings, customBridges),
     [buildings, customBridges]
@@ -1770,9 +1962,24 @@ export const WalkingCitizens: React.FC<{
   const rightArmRefs = useRef<Array<THREE.Object3D | null>>([]);
   const headRefs = useRef<Array<THREE.Group | null>>([]);
   const chatBubbleRefs = useRef<Array<THREE.Group | null>>([]);
+  const sharedMixersRef = useRef<Set<THREE.AnimationMixer>>(new Set());
+  const rigIntentsRef = useRef<RigClipIntent[]>([]);
+  const rigNearRef = useRef<boolean[]>([]);
+  const [rigStates, setRigStates] = useState<Array<{ active: boolean; clip: RigClipIntent }>>([]);
+  const camCheckAccumRef = useRef(0);
 
-  useFrame(({ clock }) => {
+  useFrame(({ clock, camera }, delta) => {
+    const dt = Math.min(delta, 0.05);
     const t = reducedMotion ? 2.5 : clock.getElapsedTime();
+
+    if (!reducedMotion && sharedMixersRef.current.size > 0) {
+      sharedMixersRef.current.forEach((mixer) => mixer.update(dt));
+    }
+
+    let stateDirty = false;
+    camCheckAccumRef.current += dt;
+    const checkDist = camCheckAccumRef.current >= 0.35;
+    if (checkDist) camCheckAccumRef.current = 0;
 
     actors.forEach((actor, idx) => {
       const grp = rootRefs.current[idx];
@@ -1821,8 +2028,29 @@ export const WalkingCitizens: React.FC<{
         activeSeg.mode === 'exit_door';
       const isTalking = activeSeg.mode === 'talk';
 
+      const desiredIntent: RigClipIntent = isWalking ? 'walk' : isTalking ? 'talk' : 'idle';
+      if (anyRealCitizen) {
+        const variantIdx = idx % CITIZEN_ASSET_IDS.length;
+        const nearNow = checkDist
+          ? shouldUseAnimatedRig({
+              isRealistic,
+              hasAsset: citizenAvail[variantIdx],
+              index: idx,
+              distanceToCamera: camera.position.distanceTo(grp.position),
+              cap: MAX_ANIMATED_CITIZENS,
+              maxDistance: MAX_ANIMATED_DISTANCE,
+            })
+          : (rigNearRef.current[idx] ?? false);
+        if (rigNearRef.current[idx] !== nearNow || rigIntentsRef.current[idx] !== desiredIntent) {
+          rigNearRef.current[idx] = nearNow;
+          rigIntentsRef.current[idx] = desiredIntent;
+          stateDirty = true;
+        }
+      }
+
+      const usingRig = anyRealCitizen && (rigNearRef.current[idx] ?? false);
       const stepBounce =
-        !reducedMotion && isWalking ? Math.abs(Math.sin(t * 7.8 + idx)) * 0.024 : 0;
+        !reducedMotion && isWalking && !usingRig ? Math.abs(Math.sin(t * 7.8 + idx)) * 0.024 : 0;
       const baseDeckY = activeSeg.isBridge
         ? computeBridgeDeckY(activeSeg.from, activeSeg.to, frac)
         : 0.29;
@@ -1831,23 +2059,25 @@ export const WalkingCitizens: React.FC<{
       grp.scale.setScalar(bodyScale);
       grp.visible = bodyScale > 0.02;
 
-      const stride = !reducedMotion && isWalking ? Math.sin(t * 7.8 + idx) * 0.48 : 0;
-      const talkGesture =
-        !reducedMotion && isTalking ? Math.sin(t * 4.5 + idx * 1.9) * 0.36 + 0.32 : 0;
-      const armLeft = isTalking ? talkGesture * 0.75 : -stride * 0.85;
-      const armRight = isTalking ? -talkGesture * 0.55 + 0.25 : stride * 0.85;
+      if (!usingRig) {
+        const stride = !reducedMotion && isWalking ? Math.sin(t * 7.8 + idx) * 0.48 : 0;
+        const talkGesture =
+          !reducedMotion && isTalking ? Math.sin(t * 4.5 + idx * 1.9) * 0.36 + 0.32 : 0;
+        const armLeft = isTalking ? talkGesture * 0.75 : -stride * 0.85;
+        const armRight = isTalking ? -talkGesture * 0.55 + 0.25 : stride * 0.85;
 
-      if (leftLegRefs.current[idx]) leftLegRefs.current[idx]!.rotation.x = stride;
-      if (rightLegRefs.current[idx]) rightLegRefs.current[idx]!.rotation.x = -stride;
-      if (leftArmRefs.current[idx]) leftArmRefs.current[idx]!.rotation.x = -armLeft;
-      if (rightArmRefs.current[idx]) rightArmRefs.current[idx]!.rotation.x = -armRight;
+        if (leftLegRefs.current[idx]) leftLegRefs.current[idx]!.rotation.x = stride;
+        if (rightLegRefs.current[idx]) rightLegRefs.current[idx]!.rotation.x = -stride;
+        if (leftArmRefs.current[idx]) leftArmRefs.current[idx]!.rotation.x = -armLeft;
+        if (rightArmRefs.current[idx]) rightArmRefs.current[idx]!.rotation.x = -armRight;
 
-      const headGrp = headRefs.current[idx];
-      if (headGrp) {
-        headGrp.rotation.x =
-          !reducedMotion && isTalking ? Math.sin(t * 3.8 + idx) * 0.12 : 0;
-        headGrp.rotation.y =
-          !reducedMotion && activeSeg.mode === 'pause' ? Math.sin(t * 1.1 + idx) * 0.28 : 0;
+        const headGrp = headRefs.current[idx];
+        if (headGrp) {
+          headGrp.rotation.x =
+            !reducedMotion && isTalking ? Math.sin(t * 3.8 + idx) * 0.12 : 0;
+          headGrp.rotation.y =
+            !reducedMotion && activeSeg.mode === 'pause' ? Math.sin(t * 1.1 + idx) * 0.28 : 0;
+        }
       }
 
       const chatGrp = chatBubbleRefs.current[idx];
@@ -1858,17 +2088,25 @@ export const WalkingCitizens: React.FC<{
         }
       }
     });
+
+    if (anyRealCitizen && stateDirty) {
+      setRigStates(
+        actors.map((_, idx) => ({
+          active: rigNearRef.current[idx] ?? false,
+          clip: rigIntentsRef.current[idx] ?? 'idle',
+        }))
+      );
+    }
   });
 
   return (
     <group>
-      {actors.map((actor, idx) => (
-        <group
-          key={actor.id}
-          ref={(el) => {
-            rootRefs.current[idx] = el;
-          }}
-        >
+      {actors.map((actor, idx) => {
+        const variantIdx = idx % CITIZEN_ASSET_IDS.length;
+        const rs = rigStates[idx];
+        const showRig = anyRealCitizen && rs?.active && citizenAvail[variantIdx];
+        const capsuleFallback = (
+          <>
           {/* Soft ground contact shadow */}
           <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.008, 0]} raycast={NOOP_RAYCAST}>
             <circleGeometry args={[0.14, 14]} />
@@ -1974,6 +2212,26 @@ export const WalkingCitizens: React.FC<{
               <meshStandardMaterial color={actor.hairColor} roughness={0.9} />
             </mesh>
           </group>
+          </>
+        );
+        return (
+          <group
+            key={actor.id}
+            ref={(el) => {
+              rootRefs.current[idx] = el;
+            }}
+          >
+            {showRig ? (
+              <AnimatedGlbActor
+                id={CITIZEN_ASSET_IDS[variantIdx]}
+                activeClip={rs.clip}
+                reducedMotion={reducedMotion}
+                sharedMixers={sharedMixersRef}
+                fallback={capsuleFallback}
+              />
+            ) : (
+              capsuleFallback
+            )}
 
           {/* Warm Animated Conversation Indicator When Talking Face-to-Face */}
           <group
@@ -2011,8 +2269,9 @@ export const WalkingCitizens: React.FC<{
               <meshBasicMaterial transparent opacity={0} depthWrite={false} />
             </mesh>
           )}
-        </group>
-      ))}
+          </group>
+        );
+      })}
     </group>
   );
 };

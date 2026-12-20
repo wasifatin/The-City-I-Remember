@@ -1,9 +1,12 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { CityBuilding } from '@/lib/api/types';
 import { futureFx } from '@/lib/futureFx';
 import { playAnimalSound } from '@/lib/animalSounds';
+import { AnimatedGlbActor, type RigClipIntent } from '@/components/city/AnimatedGlbActor';
+import { useAssetAvailable } from '@/components/city/RealModel';
+import { useQualityTier } from '@/lib/qualityTier';
 
 type Species = 'cat' | 'dog' | 'pigeon' | 'cow' | 'goat';
 type Mode = 'walk' | 'idle' | 'petted' | 'scatter';
@@ -450,9 +453,28 @@ export const AnimalLife: React.FC<{ buildings: CityBuilding[]; reducedMotion: bo
     futureFx.registerPet(def.name, def.species);
   };
 
+  const { tier } = useQualityTier();
+  const isRealistic = tier === 'realistic';
+  const catAvail = useAssetAvailable(isRealistic ? 'cat' : null);
+  const dogAvail = useAssetAvailable(isRealistic ? 'dog' : null);
+  const pigeonAvail = useAssetAvailable(isRealistic ? 'pigeon' : null);
+  const cowAvail = useAssetAvailable(isRealistic ? 'cow' : null);
+  const goatAvail = useAssetAvailable(isRealistic ? 'goat' : null);
+  const speciesAvail: Record<Species, boolean> = {
+    cat: isRealistic && (catAvail.high || catAvail.low),
+    dog: isRealistic && (dogAvail.high || dogAvail.low),
+    pigeon: isRealistic && (pigeonAvail.high || pigeonAvail.low),
+    cow: isRealistic && (cowAvail.high || cowAvail.low),
+    goat: isRealistic && (goatAvail.high || goatAvail.low),
+  };
+  const anyRealAnimal = Object.values(speciesAvail).some(Boolean);
+  const clipIntentsRef = useRef<RigClipIntent[]>(DEFS.map(() => 'idle'));
+  const [clipStates, setClipStates] = useState<RigClipIntent[]>(() => DEFS.map(() => 'idle'));
+
   useFrame((state, delta) => {
     const dt = Math.min(delta, 0.05);
     const t = state.clock.elapsedTime;
+    let clipsChanged = false;
     DEFS.forEach((def, i) => {
       const g = groupRefs.current[i];
       const rt = runtime[i];
@@ -529,6 +551,15 @@ export const AnimalLife: React.FC<{ buildings: CityBuilding[]; reducedMotion: bo
       g.position.set(rt.pos.x, rt.pos.y + lift, rt.pos.z);
       g.rotation.y = rt.heading;
 
+      if (anyRealAnimal && speciesAvail[def.species]) {
+        const nextIntent: RigClipIntent =
+          rt.mode === 'scatter' ? 'fly' : rt.mode === 'walk' ? 'walk' : 'idle';
+        if (clipIntentsRef.current[i] !== nextIntent) {
+          clipIntentsRef.current[i] = nextIntent;
+          clipsChanged = true;
+        }
+      }
+
       const cycle = t * (speed * 9 + 3) + rt.phase;
       const swing = moving ? 0.55 : 0;
       parts.legs.forEach((leg, k) => {
@@ -580,6 +611,9 @@ export const AnimalLife: React.FC<{ buildings: CityBuilding[]; reducedMotion: bo
         }
       }
     });
+    if (anyRealAnimal && clipsChanged) {
+      setClipStates([...clipIntentsRef.current]);
+    }
   });
 
   return (
@@ -600,7 +634,21 @@ export const AnimalLife: React.FC<{ buildings: CityBuilding[]; reducedMotion: bo
               <circleGeometry args={[def.species === 'cow' ? 0.3 : def.species === 'pigeon' ? 0.05 : 0.12, 14]} />
               <meshBasicMaterial color="#0A1016" transparent opacity={0.28} depthWrite={false} />
             </mesh>
-            {def.species === 'pigeon' ? (
+            {speciesAvail[def.species] ? (
+              <AnimatedGlbActor
+                id={def.species}
+                activeClip={clipStates[i] ?? 'idle'}
+                reducedMotion={reducedMotion}
+                scale={1 / scale}
+                fallback={
+                  def.species === 'pigeon' ? (
+                    <Pigeon coat={def.coat} accent={def.accent} />
+                  ) : (
+                    <Quadruped species={def.species} coat={def.coat} accent={def.accent} />
+                  )
+                }
+              />
+            ) : def.species === 'pigeon' ? (
               <Pigeon coat={def.coat} accent={def.accent} />
             ) : (
               <Quadruped species={def.species} coat={def.coat} accent={def.accent} />

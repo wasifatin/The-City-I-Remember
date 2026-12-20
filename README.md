@@ -100,6 +100,26 @@ flowchart LR
 | `npm run build` | Type-check and compile production Vite bundle |
 | `npm run preview` | Serve compiled production `dist/` build locally |
 | `npx playwright test` | Run Playwright E2E browser journeys |
+| `npm run assets:optimize` | Dedupe, prune, resize, Meshopt/KTX2-optimize `.glb` files (backs up originals to `/assets-src`) |
+| `npm run assets:textures` | Convert source PBR texture sets from `/assets-src/textures/` into 1k/2k KTX2 or WebP |
+| `npm run assets:check` | Validate runtime decoders, budgets, licences (rejects NC/ND), and `CREDITS.md` coverage |
+
+---
+
+## Ultra Realistic Mode
+
+The app ships with an optional **Realistic** quality tier that upgrades the procedural city with real glTF/GLB models, photographic PBR textures, and Poly Haven HDRI skies whenever assets are placed under `public/assets/`. **With an empty `public/assets/` folder, the site renders identically using the built-in procedural fallbacks with zero console errors.**
+
+- **Quality tiers**:
+  - `standard` (default on phones, low-core/Save-Data devices, or software WebGL): lightweight procedural city.
+  - `realistic` (default on capable desktops with WebGL2 and ≥ 4 CPU cores; toggled via the cube icon on the left toolbar and persisted in `localStorage`).
+- **How to add assets**:
+  1. Download CC0 / CC-BY / Mixamo assets using the shopping list in [`docs/ASSETS.md`](docs/ASSETS.md).
+  2. Drop raw source files under `/assets-src/` (git-ignored) and optimized outputs under `public/assets/` (each subfolder has its own `README.md`).
+  3. Record author, source URL, licence, and attribution in [`CREDITS.md`](CREDITS.md) (also visible in-app at `/credits` via the footer **Credits** link).
+  4. Run `npm run assets:textures`, `npm run assets:optimize`, and `npm run assets:check`.
+- **Performance budgets**: ≤ 2 MB per model, ≤ 4 MB per texture set, ≤ 25 MB initial download, < 600 draw calls, < 1.5M visible triangles, 60 fps overhead / 45+ fps walking on desktop.
+- **Licence rules**: CC0, CC-BY (with attribution), MIT/Apache-2.0 decoders, and Mixamo (in-app use only). NonCommercial (NC) and No-Derivatives (ND) licences are strictly disallowed.
 
 ---
 

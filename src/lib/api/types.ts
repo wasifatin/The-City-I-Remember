@@ -55,6 +55,7 @@ export type AppRoute =
   | '/guidelines'
   | '/contact'
   | '/support'
+  | '/credits'
   | '/404'
   | '/500';
 

@@ -110,6 +110,7 @@ function normalizeRoute(pathname: string): AppRoute {
   if (pathname === '/guidelines') return '/guidelines';
   if (pathname === '/contact') return '/contact';
   if (pathname === '/support') return '/support';
+  if (pathname === '/credits') return '/credits';
   if (pathname === '/500') return '/500';
   return '/404';
 }
@@ -1258,6 +1259,10 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
       '/support': {
         title: 'Quiet Support Resources — The City I Remember',
         desc: 'Support lines and grounding help if a memory feels heavy.',
+      },
+      '/credits': {
+        title: 'Asset Credits & Licences — The City I Remember',
+        desc: 'Attributions and licence compliance for optional 3D models, PBR textures, and HDRI skies.',
       },
       '/404': {
         title: 'Page Not Found — The City I Remember',

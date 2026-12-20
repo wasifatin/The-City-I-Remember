@@ -8,6 +8,7 @@ import {
   type PlotBridgeSpec,
 } from '@/config/expansionPlots';
 import { createCityTextureSet } from '@/components/city/cityTextures';
+import { usePbrMaterial } from '@/components/city/pbrMaterials';
 import { createVariantBuildingBlueprints } from '@/components/city/buildingBlueprints';
 import { LivingWaterfallFountain } from '@/components/city/LivingWorldProps';
 import { playAnimalSound } from '@/lib/animalSounds';
@@ -40,6 +41,8 @@ const PlotIslandMesh: React.FC<{
   customizeMode: boolean;
   cobbleMap: THREE.Texture | null;
   masonryMap: THREE.Texture | null;
+  pbrCobbleMat?: THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial | null;
+  pbrMasonryMat?: THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial | null;
   onPointerDownPlot: (e: { stopPropagation: () => void }) => void;
   onClickPlot: () => void;
 }> = ({
@@ -50,6 +53,8 @@ const PlotIslandMesh: React.FC<{
   customizeMode,
   cobbleMap,
   masonryMap,
+  pbrCobbleMat,
+  pbrMasonryMat,
   onPointerDownPlot,
   onClickPlot,
 }) => {
@@ -73,22 +78,26 @@ const PlotIslandMesh: React.FC<{
         onClickPlot();
       }}
     >
-      <mesh position={[0, -0.06, 0]} receiveShadow>
+      <mesh position={[0, -0.06, 0]} receiveShadow material={pbrMasonryMat ?? undefined}>
         <cylinderGeometry args={[plot.radius + 0.55, plot.radius + 0.98, 0.34, 32]} />
-        <meshStandardMaterial
-          map={masonryMap}
-          color={isLight ? '#7E8D9B' : '#5B6975'}
-          roughness={0.88}
-        />
+        {!pbrMasonryMat && (
+          <meshStandardMaterial
+            map={masonryMap}
+            color={isLight ? '#7E8D9B' : '#5B6975'}
+            roughness={0.88}
+          />
+        )}
       </mesh>
-      <mesh position={[0, 0.14, 0]} receiveShadow>
+      <mesh position={[0, 0.14, 0]} receiveShadow material={pbrCobbleMat ?? undefined}>
         <cylinderGeometry args={[plot.radius, plot.radius + 0.25, 0.22, 32]} />
-        <meshStandardMaterial
-          map={cobbleMap}
-          color={isLight ? '#CED7DF' : '#8A99A6'}
-          roughness={0.84}
-          metalness={0.04}
-        />
+        {!pbrCobbleMat && (
+          <meshStandardMaterial
+            map={cobbleMap}
+            color={isLight ? '#CED7DF' : '#8A99A6'}
+            roughness={0.84}
+            metalness={0.04}
+          />
+        )}
       </mesh>
       <mesh position={[0, 0.295, 0]} rotation={[-Math.PI / 2, 0, 0]} renderOrder={2}>
         <ringGeometry args={[plot.radius - 0.18, plot.radius - 0.02, 56]} />
@@ -480,6 +489,27 @@ export const PersonalWorldLayer: React.FC<PersonalWorldLayerProps> = ({
   const textures = useMemo(() => createCityTextureSet(), []);
   const culturalBlueprints = useMemo(() => createVariantBuildingBlueprints(), []);
   const isLight = themeMode === 'light';
+  const pbrMasonryMat = usePbrMaterial('tex-brick', {
+    color: isLight ? '#7E8D9B' : '#5B6975',
+    roughness: 0.88,
+    repeat: [6, 1],
+    macroNoise: true,
+    macroStrength: 0.08,
+  });
+  const pbrCobbleMat = usePbrMaterial('tex-cobblestone', {
+    color: isLight ? '#CED7DF' : '#8A99A6',
+    roughness: 0.84,
+    metalness: 0.04,
+    worldSpaceUv: true,
+    worldUvScale: 0.34,
+    macroNoise: true,
+    macroStrength: 0.09,
+  });
+  const pbrWoodBridgeMat = usePbrMaterial('tex-wood', {
+    color: isLight ? '#9E7554' : '#6F523C',
+    roughness: 0.84,
+    repeat: [2, 2],
+  });
 
   const [dragging, setDragging] = useState<{
     kind: 'element' | 'plot' | 'building';
@@ -541,6 +571,8 @@ export const PersonalWorldLayer: React.FC<PersonalWorldLayerProps> = ({
         customizeMode={customizeMode}
         cobbleMap={textures?.cobbleMap ?? null}
         masonryMap={textures?.masonryMap ?? null}
+        pbrCobbleMat={pbrCobbleMat}
+        pbrMasonryMat={pbrMasonryMat}
         onPointerDownPlot={(e) => {
           if (!customizeMode) return;
           e.stopPropagation();
@@ -575,6 +607,8 @@ export const PersonalWorldLayer: React.FC<PersonalWorldLayerProps> = ({
           customizeMode={customizeMode}
           cobbleMap={textures?.cobbleMap ?? null}
           masonryMap={textures?.masonryMap ?? null}
+          pbrCobbleMat={pbrCobbleMat}
+          pbrMasonryMat={pbrMasonryMat}
           onPointerDownPlot={(e) => {
             if (!customizeMode) return;
             e.stopPropagation();
@@ -636,13 +670,20 @@ export const PersonalWorldLayer: React.FC<PersonalWorldLayerProps> = ({
 
               return (
                 <group key={si} position={[px, py, pz]} rotation={[0, angle, 0]}>
-                  <mesh rotation={[-pitch, 0, 0]} receiveShadow castShadow>
+                  <mesh
+                    rotation={[-pitch, 0, 0]}
+                    receiveShadow
+                    castShadow
+                    material={(isWood ? pbrWoodBridgeMat : pbrCobbleMat) ?? undefined}
+                  >
                     <boxGeometry args={[1.65, 0.13, segLen]} />
-                    <meshStandardMaterial
-                      map={isWood ? null : textures?.cobbleMap ?? null}
-                      color={deckColor}
-                      roughness={isWood ? 0.86 : 0.78}
-                    />
+                    {!(isWood ? pbrWoodBridgeMat : pbrCobbleMat) && (
+                      <meshStandardMaterial
+                        map={isWood ? null : textures?.cobbleMap ?? null}
+                        color={deckColor}
+                        roughness={isWood ? 0.86 : 0.78}
+                      />
+                    )}
                   </mesh>
                   <mesh position={[-0.76, 0.14, 0]} rotation={[-pitch, 0, 0]}>
                     <boxGeometry args={[0.13, 0.16, segLen]} />

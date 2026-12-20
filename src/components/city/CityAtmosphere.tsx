@@ -6,6 +6,9 @@ import {
   type WeatherAtmospherePreset,
   type WeatherCategory,
 } from '@/config/weatherConfig';
+import { getSunDirectionForHdri, resolveHdriMood } from '@/components/city/RealismKit';
+import { ASSET_BUDGETS } from '@/config/assetManifest';
+import { qualityTier, useQualityTier } from '@/lib/qualityTier';
 
 const LIGHT_MODE_ATMOSPHERE: Record<
   WeatherCategory,
@@ -121,6 +124,25 @@ export const CityAtmosphere: React.FC<CityAtmosphereProps> = ({
   const { scene } = useThree();
   const activePreset = weatherEnabled ? weatherPreset : WEATHER_PRESETS.peace;
   const isLight = themeMode === 'light';
+  const { tier } = useQualityTier();
+  const isRealistic = tier === 'realistic';
+  const mood = useMemo(
+    () =>
+      resolveHdriMood({
+        isLight,
+        weatherId: activePreset.id,
+        timeTravelActive,
+        timeTravelMidYear,
+      }),
+    [isLight, activePreset.id, timeTravelActive, timeTravelMidYear]
+  );
+  const targetSunPos = useMemo(
+    () =>
+      new THREE.Vector3(
+        ...(isRealistic ? getSunDirectionForHdri(mood) : ([32, 42, 26] as [number, number, number]))
+      ),
+    [isRealistic, mood]
+  );
   const lightPalette = LIGHT_MODE_ATMOSPHERE[activePreset.id] ?? LIGHT_MODE_ATMOSPHERE.peace;
 
   const ambientRef = useRef<THREE.AmbientLight>(null);
@@ -180,11 +202,18 @@ export const CityAtmosphere: React.FC<CityAtmosphereProps> = ({
   );
 
   useFrame((state, delta) => {
-    // Auto quality fallback if frame rate drops below 24fps for 3+ seconds
-    if (!triggeredFallbackRef.current && delta > 1 / 24 && delta < 0.5) {
+    // Auto downgrade realistic tier & particle effects when frame time stays > 22 ms for 3+ seconds
+    const downgradeSec = ASSET_BUDGETS.downgradeFrameMsThreshold / 1000;
+    const sustainedSec = ASSET_BUDGETS.downgradeSustainedMs / 1000;
+    if (enteredCity && !triggeredFallbackRef.current && delta > downgradeSec && delta < 0.5) {
       lowFpsAccumRef.current += delta;
-      if (lowFpsAccumRef.current >= 3.2) {
+      if (lowFpsAccumRef.current >= sustainedSec) {
         triggeredFallbackRef.current = true;
+        if (qualityTier.isRealistic()) {
+          qualityTier.downgrade(
+            'Switched to Standard graphics to keep frame rate smooth (frame time stayed above 22 ms for 3s).'
+          );
+        }
         onLowFpsTrigger();
       }
     } else {
@@ -268,6 +297,7 @@ export const CityAtmosphere: React.FC<CityAtmosphereProps> = ({
         isLight ? lightPalette.keyLightIntensity : activePreset.keyLightIntensity,
         alpha
       );
+      keyLightRef.current.position.lerp(targetSunPos, alpha);
     }
 
     if (reducedMotion || calmMode || autoLowFpsDisabled) return;
@@ -299,6 +329,7 @@ export const CityAtmosphere: React.FC<CityAtmosphereProps> = ({
   });
 
   const showParticles = !calmMode && !autoLowFpsDisabled && !reducedMotion;
+  const showDuskShafts = isRealistic && mood === 'dusk' && showParticles;
 
   return (
     <>
@@ -316,8 +347,8 @@ export const CityAtmosphere: React.FC<CityAtmosphereProps> = ({
         color="#F0C682"
         intensity={1.48}
         castShadow
-        shadow-bias={-0.0005}
-        shadow-normalBias={0.035}
+        shadow-bias={isRealistic ? -0.00035 : -0.0005}
+        shadow-normalBias={isRealistic ? 0.025 : 0.035}
         shadow-mapSize-width={shadowMapSize}
         shadow-mapSize-height={shadowMapSize}
         shadow-camera-near={5}
@@ -369,6 +400,56 @@ export const CityAtmosphere: React.FC<CityAtmosphereProps> = ({
             depthWrite={false}
           />
         </points>
+      )}
+
+      {/* Subtle volumetric light shafts at dusk (soft feathered edges, skipped in reduced-motion) */}
+      {showDuskShafts && (
+        <group position={[18, 9, 8]} rotation={[0.18, -0.45, 0.72]}>
+          {[
+            { pos: [0, 0, -6] as [number, number, number], r: 4.4, op: 0.045 },
+            { pos: [-2.8, 0.8, 3.5] as [number, number, number], r: 5.2, op: 0.038 },
+            { pos: [3.2, -0.5, 11.5] as [number, number, number], r: 3.9, op: 0.04 },
+          ].map((shaft, idx) => (
+            <mesh key={idx} position={shaft.pos} raycast={() => undefined}>
+              <coneGeometry args={[shaft.r, 28, 28, 1, true]} />
+              <shaderMaterial
+                transparent
+                depthWrite={false}
+                blending={THREE.AdditiveBlending}
+                side={THREE.DoubleSide}
+                uniforms={{
+                  uColor: { value: new THREE.Color('#FFD39A') },
+                  uOpacity: { value: shaft.op },
+                }}
+                vertexShader={`
+                  varying vec2 vUv;
+                  varying vec3 vNormalView;
+                  varying vec3 vViewPos;
+                  void main() {
+                    vUv = uv;
+                    vNormalView = normalize(normalMatrix * normal);
+                    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+                    vViewPos = -mvPos.xyz;
+                    gl_Position = projectionMatrix * mvPos;
+                  }
+                `}
+                fragmentShader={`
+                  uniform vec3 uColor;
+                  uniform float uOpacity;
+                  varying vec2 vUv;
+                  varying vec3 vNormalView;
+                  varying vec3 vViewPos;
+                  void main() {
+                    float edge = pow(abs(dot(normalize(vNormalView), normalize(vViewPos))), 2.8);
+                    float vertical = smoothstep(0.0, 0.42, vUv.y) * smoothstep(1.0, 0.25, vUv.y);
+                    float alpha = edge * vertical * uOpacity;
+                    gl_FragColor = vec4(uColor, alpha);
+                  }
+                `}
+              />
+            </mesh>
+          ))}
+        </group>
       )}
 
       {/* Festival of Lights rising lanterns */}

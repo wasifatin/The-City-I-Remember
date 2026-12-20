@@ -17,7 +17,12 @@ import { ConstellationArcs } from '@/components/city/ConstellationArcs';
 import { UnfinishedAndLandmarksLayer } from '@/components/city/UnfinishedBuildingsLayer';
 import { MemoryTreeGrove } from '@/components/city/MemoryTreeGrove';
 import { FuturisticLayer } from '@/components/city/FuturisticLayer';
-import { EffectComposer, Bloom, Vignette, Noise, ToneMapping, HueSaturation, BrightnessContrast } from '@react-three/postprocessing';
+import { EffectComposer, Bloom, Vignette, Noise, ToneMapping, HueSaturation, BrightnessContrast, N8AO, DepthOfField } from '@react-three/postprocessing';
+import { WalkMode } from '@/components/city/WalkMode';
+import { StreetDetails } from '@/components/city/StreetDetails';
+import { buildWalkArea } from '@/components/city/walkableMap';
+import { useWalkMode } from '@/lib/walkMode';
+import { useQualityTier } from '@/lib/qualityTier';
 import { ToneMappingMode } from 'postprocessing';
 import { ProceduralEnvironment } from '@/components/city/RealismKit';
 import { AnimalLife } from '@/components/city/AnimalLife';
@@ -411,6 +416,26 @@ export const CityCanvas: React.FC = () => {
   }, []);
 
   const { neon: neonFx } = useFutureFx();
+  const { active: walkActive } = useWalkMode();
+  const { tier: qualityTierValue } = useQualityTier();
+  const isRealistic = qualityTierValue === 'realistic';
+  const walkDofOn = walkActive && isRealistic && !isMobileViewport && !reducedMotion;
+  const isRainyWeather = weatherLayerOn && computedWeather.preset.particleKind === 'rain';
+  const walkArea = useMemo(
+    () =>
+      walkActive
+        ? buildWalkArea({
+            personal: !!user,
+            starterPlot,
+            customPlots,
+            customBridges,
+            buildings,
+            worldElements,
+            useManifestFootprints: isRealistic,
+          })
+        : null,
+    [walkActive, user, starterPlot, customPlots, customBridges, buildings, worldElements, isRealistic]
+  );
   const glCleanupRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     return () => {
@@ -441,7 +466,7 @@ export const CityCanvas: React.FC = () => {
     >
       <Canvas
         orthographic
-        shadows={!isMobileViewport}
+        shadows={isMobileViewport ? false : 'soft'}
         frameloop={tabHidden || listViewOpen || authModalOpen || route !== '/' ? 'demand' : 'always'}
         dpr={isMobileViewport ? [1, 1.5] : [1, 2]}
         gl={{
@@ -476,7 +501,14 @@ export const CityCanvas: React.FC = () => {
           }
         }}
       >
-        <ProceduralEnvironment isLight={themeMode === 'light'} />
+        <ProceduralEnvironment
+          isLight={themeMode === 'light'}
+          weatherId={weatherLayerOn ? computedWeather.preset.id : 'peace'}
+          timeTravelActive={timeTravelLayerOn}
+          timeTravelMidYear={midYear}
+          isMobile={isMobileViewport}
+          reducedMotion={reducedMotion}
+        />
         <CityAtmosphere
           themeMode={themeMode}
           enteredCity={enteredCity}
@@ -492,19 +524,29 @@ export const CityCanvas: React.FC = () => {
           onLowFpsTrigger={reportLowFpsFallback}
         />
 
-        <CameraRig
+        {!walkActive && (
+          <CameraRig
           flyRequest={cameraFlyRequest}
           enteredCity={enteredCity}
           isDrifting={createWizardOpen}
           dragLocked={isDraggingWorldItem}
           reducedMotion={reducedMotion}
         />
+        )}
+        {walkActive && walkArea && (
+          <WalkMode
+            area={walkArea}
+            reducedMotion={reducedMotion}
+            onInteract={(memoryId) => selectBuildingByMemoryId(memoryId)}
+          />
+        )}
 
         <ReflectiveWater
           themeMode={themeMode}
           tintColor="#192935"
           shimmerColor={computedWeather.preset.accentSwatch}
           reducedMotion={reducedMotion}
+          planarReflections={isRealistic && walkActive && !isMobileViewport && !autoLowFpsDisabled}
         />
 
         {user ? (
@@ -529,6 +571,7 @@ export const CityCanvas: React.FC = () => {
         ) : (
           <DistrictIslands
             themeMode={themeMode}
+            isRainy={isRainyWeather}
             districts={districts}
             buildings={buildings}
             customPlots={customPlots}
@@ -547,6 +590,7 @@ export const CityCanvas: React.FC = () => {
 
         <InstancedCityBuildings
           themeMode={themeMode}
+          useLowLod={!walkActive}
           buildings={buildings}
           selectedMemoryId={selectedMemoryId}
           hoveredBuildingId={hoveredBuildingId}
@@ -611,6 +655,7 @@ export const CityCanvas: React.FC = () => {
           <BuildingRiseSequence building={risingBuilding} reducedMotion={reducedMotion} />
         )}
 
+        {!user && <StreetDetails />}
         {!user && <AnimalLife buildings={buildings} reducedMotion={reducedMotion} />}
 
         {neonFx ? (
@@ -621,7 +666,17 @@ export const CityCanvas: React.FC = () => {
               calmMode={calmMode}
               isLight={themeMode === 'light'}
             />
-            <EffectComposer key="fx-neon" multisampling={0} enableNormalPass={false}>
+            <EffectComposer key={`fx-neon-${walkDofOn ? 'dof' : 'flat'}`} multisampling={0} enableNormalPass={false}>
+              <N8AO
+                aoRadius={0.7}
+                distanceFalloff={0.6}
+                intensity={isMobileViewport ? 1.2 : 2.2}
+                quality={isMobileViewport ? 'performance' : 'medium'}
+                halfRes={!walkActive || !isRealistic || isMobileViewport}
+              />
+              {walkDofOn ? (
+                <DepthOfField worldFocusDistance={2.2} worldFocusRange={12} bokehScale={1.35} resolutionScale={0.5} />
+              ) : <></>}
               <Bloom
                 intensity={themeMode === 'light' ? 0.25 : calmMode ? 0.4 : 0.6}
                 luminanceThreshold={0.85}
@@ -636,7 +691,17 @@ export const CityCanvas: React.FC = () => {
             </EffectComposer>
           </>
         ) : !isMobileViewport ? (
-          <EffectComposer key="fx-real" multisampling={0} enableNormalPass={false}>
+          <EffectComposer key={`fx-real-${walkDofOn ? 'dof' : 'flat'}`} multisampling={0} enableNormalPass={false}>
+            <N8AO
+              aoRadius={0.7}
+              distanceFalloff={0.6}
+              intensity={2.2}
+              quality="medium"
+              halfRes={!walkActive || !isRealistic || isMobileViewport}
+            />
+            {walkDofOn ? (
+              <DepthOfField worldFocusDistance={2.2} worldFocusRange={12} bokehScale={1.35} resolutionScale={0.5} />
+            ) : <></>}
             <Bloom intensity={0.3} luminanceThreshold={0.9} luminanceSmoothing={0.3} mipmapBlur />
             <HueSaturation saturation={-0.14} />
             <BrightnessContrast contrast={0.1} brightness={-0.01} />

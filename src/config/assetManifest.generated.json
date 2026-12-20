@@ -1,0 +1,83 @@
+{
+  "hdri": {
+    "day": {
+      "1k": "/assets/hdri/day-1k.hdr",
+      "2k": "/assets/hdri/day-2k.hdr"
+    },
+    "dusk": {
+      "1k": "/assets/hdri/dusk-1k.hdr",
+      "2k": "/assets/hdri/dusk-2k.hdr"
+    },
+    "night": {
+      "1k": "/assets/hdri/night-1k.hdr",
+      "2k": "/assets/hdri/night-2k.hdr"
+    }
+  },
+  "textures": {
+    "cobblestone": {
+      "ao": "/assets/textures/cobblestone/ao.webp",
+      "color": "/assets/textures/cobblestone/color.webp",
+      "normal": "/assets/textures/cobblestone/normal.webp",
+      "roughness": "/assets/textures/cobblestone/roughness.webp"
+    },
+    "brick": {
+      "ao": "/assets/textures/brick/ao.webp",
+      "color": "/assets/textures/brick/color.webp",
+      "normal": "/assets/textures/brick/normal.webp",
+      "roughness": "/assets/textures/brick/roughness.webp"
+    },
+    "plaster": {
+      "color": "/assets/textures/plaster/color.webp",
+      "normal": "/assets/textures/plaster/normal.webp",
+      "roughness": "/assets/textures/plaster/roughness.webp"
+    },
+    "roof-tiles": {
+      "ao": "/assets/textures/roof-tiles/ao.webp",
+      "color": "/assets/textures/roof-tiles/color.webp",
+      "normal": "/assets/textures/roof-tiles/normal.webp",
+      "roughness": "/assets/textures/roof-tiles/roughness.webp"
+    },
+    "grass": {
+      "ao": "/assets/textures/grass/ao.webp",
+      "color": "/assets/textures/grass/color.webp",
+      "normal": "/assets/textures/grass/normal.webp",
+      "roughness": "/assets/textures/grass/roughness.webp"
+    },
+    "asphalt": {
+      "ao": "/assets/textures/asphalt/ao.webp",
+      "color": "/assets/textures/asphalt/color.webp",
+      "normal": "/assets/textures/asphalt/normal.webp",
+      "roughness": "/assets/textures/asphalt/roughness.webp"
+    },
+    "sand": {
+      "ao": "/assets/textures/sand/ao.webp",
+      "color": "/assets/textures/sand/color.webp",
+      "normal": "/assets/textures/sand/normal.webp",
+      "roughness": "/assets/textures/sand/roughness.webp"
+    },
+    "wood": {
+      "color": "/assets/textures/wood/color.webp",
+      "normal": "/assets/textures/wood/normal.webp",
+      "roughness": "/assets/textures/wood/roughness.webp"
+    },
+    "metal": {
+      "color": "/assets/textures/metal/color.webp",
+      "normal": "/assets/textures/metal/normal.webp",
+      "roughness": "/assets/textures/metal/roughness.webp"
+    },
+    "rock": {
+      "ao": "/assets/textures/rock/ao.webp",
+      "color": "/assets/textures/rock/color.webp",
+      "normal": "/assets/textures/rock/normal.webp",
+      "roughness": "/assets/textures/rock/roughness.webp"
+    }
+  },
+  "models": {
+    "bench": "/assets/models/props/bench.glb",
+    "hydrant": "/assets/models/props/hydrant.glb",
+    "lamp": "/assets/models/props/lamp.glb",
+    "fence": "/assets/models/props/fence.glb",
+    "rock": "/assets/models/nature/rock.glb",
+    "bush": "/assets/models/nature/bush.glb"
+  }
+}

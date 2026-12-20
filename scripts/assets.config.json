@@ -1,0 +1,32 @@
+{
+  "outDir": "public/assets",
+  "textureResolution": "1K",
+  "hdriResolutions": ["1k", "2k"],
+  "hdri": {
+    "day":   { "id": "kloofendal_48d_partly_cloudy_puresky", "keywords": ["partly", "cloudy", "sky"] },
+    "dusk":  { "id": "qwantani_dusk_2_puresky",              "keywords": ["dusk", "sky"] },
+    "night": { "id": "dikhololo_night",                      "keywords": ["night"] }
+  },
+  "textures": {
+    "cobblestone": { "id": "PavingStones070", "query": "cobblestone" },
+    "brick":       { "id": "Bricks059",       "query": "bricks" },
+    "plaster":     { "id": "Plaster001",      "query": "plaster" },
+    "roof-tiles":  { "id": "RoofingTiles010", "query": "roofing tiles" },
+    "grass":       { "id": "Grass004",        "query": "grass" },
+    "asphalt":     { "id": "Asphalt031",      "query": "asphalt" },
+    "sand":        { "id": "Ground054",       "query": "sand" },
+    "wood":        { "id": "Planks037",       "query": "wood planks" },
+    "metal":       { "id": "Metal032",        "query": "metal" },
+    "rock":        { "id": "Rock030",         "query": "rock" }
+  },
+  "models": {
+    "bench":   { "dir": "props",  "keywords": ["bench"] },
+    "hydrant": { "dir": "props",  "keywords": ["hydrant"] },
+    "lamp":    { "dir": "props",  "keywords": ["street lamp", "street_lamp", "lamp post", "lamppost"] },
+    "bin":     { "dir": "props",  "keywords": ["trash", "bin", "garbage"] },
+    "fence":   { "dir": "props",  "keywords": ["fence"] },
+    "rock":    { "dir": "nature", "keywords": ["boulder", "rock"] },
+    "bush":    { "dir": "nature", "keywords": ["bush", "shrub"] },
+    "tree":    { "dir": "nature", "keywords": ["tree"] }
+  }
+}

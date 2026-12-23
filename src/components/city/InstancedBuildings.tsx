@@ -4,11 +4,11 @@ import { CityHtml as Html } from '@/components/city/CityHtml';
 import * as THREE from 'three';
 import { DISTRICT_BY_ID, DISTRICT_FOOTPRINTS } from '@/config/cityDistricts';
 import {
-  createVariantBuildingBlueprints,
+  acquireSharedVariantBuildingBlueprints,
   type BuildingBlueprint,
   type BuildingVariantKey,
 } from '@/components/city/buildingBlueprints';
-import { createCityTextureSet } from '@/components/city/cityTextures';
+import { acquireSharedCityTextureSet } from '@/components/city/cityTextures';
 import { usePbrMaterial } from '@/components/city/pbrMaterials';
 import { RealModel, useAssetAvailable, type RealModelInstance } from '@/components/city/RealModel';
 import {
@@ -469,8 +469,10 @@ export const InstancedCityBuildings: React.FC<InstancedCityBuildingsProps> = ({
   onHover,
 }) => {
   const isLight = themeMode === 'light';
-  const blueprints = useMemo(() => createVariantBuildingBlueprints(), []);
-  const textures = useMemo(() => createCityTextureSet(), []);
+  const bpLease = useMemo(() => acquireSharedVariantBuildingBlueprints(), []);
+  const texLease = useMemo(() => acquireSharedCityTextureSet(), []);
+  const blueprints = bpLease.blueprints;
+  const textures = texLease.textures;
   const revealProgress = 1;
   const hoverClearTimerRef = useRef<number | null>(null);
   const selectedRingRef = useRef<THREE.Mesh>(null);
@@ -482,14 +484,10 @@ export const InstancedCityBuildings: React.FC<InstancedCityBuildingsProps> = ({
       if (hoverClearTimerRef.current !== null) {
         window.clearTimeout(hoverClearTimerRef.current);
       }
-      textures?.dispose();
-      Object.values(blueprints).forEach((bp) => {
-        bp.walls.dispose();
-        bp.roof.dispose();
-        bp.windows.dispose();
-      });
+      texLease.release();
+      bpLease.release();
     };
-  }, [blueprints, textures]);
+  }, [bpLease, texLease]);
 
   const handleHoverEnter = (id: string) => {
     if (hoverClearTimerRef.current !== null) {

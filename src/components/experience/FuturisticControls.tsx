@@ -112,6 +112,7 @@ export const FuturisticControls: React.FC = () => {
       return;
     }
     try {
+      window.__cityCaptureRender?.();
       const out = document.createElement('canvas');
       out.width = source.width;
       out.height = source.height;

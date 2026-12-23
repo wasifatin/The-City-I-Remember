@@ -17,9 +17,10 @@ import {
   TexturedBridgeMesh,
   TexturedPlotIslandMesh,
 } from '@/components/city/TexturedPlotAndBridge';
-import { createCityTextureSet } from '@/components/city/cityTextures';
+import { acquireSharedCityTextureSet } from '@/components/city/cityTextures';
 import { usePbrMaterial } from '@/components/city/pbrMaterials';
-import { createVariantBuildingBlueprints } from '@/components/city/buildingBlueprints';
+import { acquireSharedVariantBuildingBlueprints } from '@/components/city/buildingBlueprints';
+import { usePerformanceProfile } from '@/lib/performanceProfile';
 import {
   BicycleRiders,
   BuildingDoorPortals,
@@ -86,8 +87,12 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
   onSelectMemory,
   onToggleLight,
 }) => {
-  const textures = useMemo(() => createCityTextureSet(), []);
-  const culturalBlueprints = useMemo(() => createVariantBuildingBlueprints(), []);
+  const perf = usePerformanceProfile();
+  const maxPointLights = perf.spec.maxPointLights;
+  const texLease = useMemo(() => acquireSharedCityTextureSet(), []);
+  const bpLease = useMemo(() => acquireSharedVariantBuildingBlueprints(), []);
+  const textures = texLease.textures;
+  const culturalBlueprints = bpLease.blueprints;
   const isLight = themeMode === 'light';
 
   const boatsGroupRef = useRef<THREE.Group>(null);
@@ -102,20 +107,10 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
 
   useEffect(() => {
     return () => {
-      Object.values(culturalBlueprints).forEach((bp) => {
-        bp.walls.dispose();
-        bp.roof.dispose();
-        bp.windows.dispose();
-        bp.accent?.dispose();
-      });
+      bpLease.release();
+      texLease.release();
     };
-  }, [culturalBlueprints]);
-
-  useEffect(() => {
-    return () => {
-      textures?.dispose();
-    };
-  }, [textures]);
+  }, [bpLease, texLease]);
 
   const mainDistricts = useMemo(
     () => districts.filter((d) => d.id !== 'grove'),
@@ -291,10 +286,13 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
   return (
     <group>
       {/* Terraced Stepped Masonry District Islands */}
-      {mainDistricts.map((district) => {
+      {mainDistricts.map((district, distIdx) => {
         const fp = DISTRICT_FOOTPRINTS[district.id];
         if (!fp) return null;
         const isActive = activeDistrictId === district.id;
+        const districtLightBudget = Math.max(0, maxPointLights - 2);
+        const showDistrictLight =
+          isActive || distIdx < districtLightBudget;
 
         return (
           <group key={district.id} position={[fp.centerX, 0, fp.centerZ]}>
@@ -410,13 +408,15 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
               )}
             </mesh>
 
-            <pointLight
-              position={[0, 3.6, 0]}
-              color={district.visualTheme.lightColor}
-              intensity={isLight ? (isActive ? 1.45 : 0.7) : isActive ? 3.2 : 1.9}
-              distance={18}
-              decay={2}
-            />
+            {showDistrictLight && (
+              <pointLight
+                position={[0, 3.6, 0]}
+                color={district.visualTheme.lightColor}
+                intensity={isLight ? (isActive ? 1.45 : 0.7) : isActive ? 3.2 : 1.9}
+                distance={18}
+                decay={2}
+              />
+            )}
           </group>
         );
       })}
@@ -695,7 +695,7 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
                     </>
                   }
                 />
-                {!isLight && (
+                {!isLight && maxPointLights >= 2 && (
                   <pointLight position={[0, 1.8, 1.2]} color="#FF8E6B" intensity={1.3} distance={6.5} decay={2} />
                 )}
                 <mesh position={[0, 0.9, 0]}>
@@ -1027,7 +1027,7 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
             }
           />
         </group>
-        {!isLight && (
+        {!isLight && maxPointLights >= 1 && (
           <pointLight position={[0, 2.35, 1.4]} color="#FFE5B8" intensity={1.8} distance={7} decay={2} />
         )}
       </group>

@@ -3,7 +3,7 @@ import { useFrame } from '@react-three/fiber';
 import { getWorldElementCatalogItem } from '@/config/worldElementsRegistry';
 import type { DraggableSceneItemSpec } from '@/config/draggableSceneCatalog';
 import type { PlacedWorldElement } from '@/config/expansionPlots';
-import { createVariantBuildingBlueprints } from '@/components/city/buildingBlueprints';
+import { acquireSharedVariantBuildingBlueprints } from '@/components/city/buildingBlueprints';
 import { LivingWaterfallFountain } from '@/components/city/LivingWorldProps';
 import {
   UploadedBoyCyclistModel,
@@ -250,7 +250,7 @@ export const WorldElementMesh: React.FC<{
   isLit: boolean;
   isSelected: boolean;
   customizeMode: boolean;
-  culturalBlueprints: ReturnType<typeof createVariantBuildingBlueprints>;
+  culturalBlueprints: ReturnType<typeof acquireSharedVariantBuildingBlueprints>['blueprints'];
   onSelectOrToggle: () => void;
   onPointerDownItem: (e: { stopPropagation: () => void }) => void;
 }> = ({
@@ -707,7 +707,8 @@ export const PlacedElementsAndDragLayer: React.FC<PlacedElementsAndDragLayerProp
   onStartExternalDrag,
   onEndExternalDrag,
 }) => {
-  const culturalBlueprints = useMemo(() => createVariantBuildingBlueprints(), []);
+  const bpLease = useMemo(() => acquireSharedVariantBuildingBlueprints(), []);
+  const culturalBlueprints = bpLease.blueprints;
   const isLight = themeMode === 'light';
   const [internalDrag, setInternalDrag] = useState<DragTargetRef | null>(null);
   const dragging = activeDrag !== undefined ? activeDrag : internalDrag;
@@ -716,14 +717,9 @@ export const PlacedElementsAndDragLayer: React.FC<PlacedElementsAndDragLayerProp
 
   useEffect(() => {
     return () => {
-      Object.values(culturalBlueprints).forEach((bp) => {
-        bp.walls.dispose();
-        bp.roof.dispose();
-        bp.windows.dispose();
-        bp.accent?.dispose();
-      });
+      bpLease.release();
     };
-  }, [culturalBlueprints]);
+  }, [bpLease]);
 
   useEffect(() => {
     if (activeDrag !== undefined) return undefined;

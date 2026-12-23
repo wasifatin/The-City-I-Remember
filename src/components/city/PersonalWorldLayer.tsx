@@ -5,7 +5,7 @@ import {
   type PlacedWorldElement,
   type PlotBridgeSpec,
 } from '@/config/expansionPlots';
-import { createCityTextureSet } from '@/components/city/cityTextures';
+import { acquireSharedCityTextureSet } from '@/components/city/cityTextures';
 import { usePbrMaterial } from '@/components/city/pbrMaterials';
 import {
   TexturedBridgeMesh,
@@ -54,7 +54,8 @@ export const PersonalWorldLayer: React.FC<PersonalWorldLayerProps> = ({
   onToggleLight,
   onFlyToPlot,
 }) => {
-  const textures = useMemo(() => createCityTextureSet(), []);
+  const texLease = useMemo(() => acquireSharedCityTextureSet(), []);
+  const textures = texLease.textures;
   const isLight = themeMode === 'light';
   const pbrMasonryMat = usePbrMaterial('tex-brick', {
     color: isLight ? '#7E8D9B' : '#5B6975',
@@ -107,9 +108,9 @@ export const PersonalWorldLayer: React.FC<PersonalWorldLayerProps> = ({
 
   useEffect(() => {
     return () => {
-      textures?.dispose();
+      texLease.release();
     };
-  }, [textures]);
+  }, [texLease]);
 
   const startDrag = (kind: DragTargetRef['kind'], id: string, label?: string) => {
     setDragging({ kind, id, label });

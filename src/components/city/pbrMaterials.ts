@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { getAssetEntry } from '@/config/assetManifest';
-import { useQualityTier } from '@/lib/qualityTier';
+import { hasGeneratedAsset } from '@/config/generatedAssets';
+import { usePerformanceProfile } from '@/lib/performanceProfile';
+import { getSharedKtx2Loader } from '@/components/city/gltfLoader';
 
 export type PbrTextureAssetId =
   | 'tex-brick'
@@ -56,7 +57,6 @@ export interface UsePbrMaterialOptions {
   enabled?: boolean;
 }
 
-const BASIS_TRANSCODER_PATH = '/assets/basis/';
 const MAX_ANISOTROPY = 8;
 
 const warnedTextureIds = new Set<string>();
@@ -65,8 +65,6 @@ const probeInFlight = new Map<string, Promise<boolean>>();
 const mapSetCache = new Map<string, LoadedPbrMapSet | null>();
 const mapSetInFlight = new Map<string, Promise<LoadedPbrMapSet | null>>();
 
-let sharedKtx2Loader: KTX2Loader | null = null;
-let sharedKtx2Renderer: THREE.WebGLRenderer | null = null;
 let sharedTextureLoader: THREE.TextureLoader | null = null;
 
 function warnTextureOnce(assetId: string, message: string) {
@@ -80,23 +78,6 @@ function getTextureLoader(): THREE.TextureLoader {
     sharedTextureLoader = new THREE.TextureLoader();
   }
   return sharedTextureLoader;
-}
-
-function getKtx2Loader(gl: THREE.WebGLRenderer): KTX2Loader | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    if (!sharedKtx2Loader || sharedKtx2Renderer !== gl) {
-      sharedKtx2Loader?.dispose();
-      const loader = new KTX2Loader();
-      loader.setTranscoderPath(BASIS_TRANSCODER_PATH);
-      loader.detectSupport(gl);
-      sharedKtx2Loader = loader;
-      sharedKtx2Renderer = gl;
-    }
-    return sharedKtx2Loader;
-  } catch {
-    return null;
-  }
 }
 
 export function configurePbrTexture(
@@ -177,7 +158,7 @@ async function loadTextureFile(
 ): Promise<THREE.Texture | null> {
   const maxAniso = gl.capabilities?.getMaxAnisotropy?.() ?? MAX_ANISOTROPY;
   if (url.toLowerCase().endsWith('.ktx2')) {
-    const ktx2 = getKtx2Loader(gl);
+    const ktx2 = getSharedKtx2Loader(gl);
     if (!ktx2) return null;
     try {
       const tex = await ktx2.loadAsync(url);
@@ -203,11 +184,22 @@ async function resolveChannel(
   repeat: [number, number]
 ): Promise<THREE.Texture | null> {
   if (!ktx2Url) return null;
+  const isTestEnv = import.meta.env.MODE === 'test';
+  const fallbackUrl = ktx2Url.replace(/\.ktx2$/i, `.${fallbackExt}`);
+
+  // In production browser runtime, check our build-time asset manifest first so we never
+  // fire doomed .ktx2 HTTP requests against SPA catch-all rewrites when .webp exists.
+  if (!isTestEnv && !hasGeneratedAsset(ktx2Url)) {
+    if (fallbackUrl !== ktx2Url && hasGeneratedAsset(fallbackUrl)) {
+      return loadTextureFile(gl, fallbackUrl, isColor, repeat);
+    }
+    return null;
+  }
+
   if (await probeTextureUrl(ktx2Url, assetId, { quiet: true })) {
     const loaded = await loadTextureFile(gl, ktx2Url, isColor, repeat);
     if (loaded) return loaded;
   }
-  const fallbackUrl = ktx2Url.replace(/\.ktx2$/i, `.${fallbackExt}`);
   if (fallbackUrl !== ktx2Url && (await probeTextureUrl(fallbackUrl, assetId, { quiet: true }))) {
     return loadTextureFile(gl, fallbackUrl, isColor, repeat);
   }
@@ -230,14 +222,19 @@ export async function loadPbrMapSet(
   const task = (async () => {
     const maps = entry.maps ?? { color: entry.path };
     const ext = maps.fallbackExtension ?? 'webp';
+    const isTestEnv = import.meta.env.MODE === 'test';
     const pickPath = (url?: string) =>
       opts.prefer1k && url ? url.replace(/\.ktx2$/i, '-1k.ktx2') : url;
 
     const loadMaybe1k = async (url: string | undefined, isColor: boolean) => {
       if (!url) return null;
       if (opts.prefer1k && url.toLowerCase().endsWith('.ktx2')) {
-        const res1k = await resolveChannel(gl, id, pickPath(url), ext, isColor, repeat);
-        if (res1k) return res1k;
+        const ktx1k = pickPath(url);
+        const webp1k = ktx1k?.replace(/\.ktx2$/i, `.${ext}`);
+        if (isTestEnv || hasGeneratedAsset(ktx1k) || hasGeneratedAsset(webp1k)) {
+          const res1k = await resolveChannel(gl, id, ktx1k, ext, isColor, repeat);
+          if (res1k) return res1k;
+        }
       }
       return resolveChannel(gl, id, url, ext, isColor, repeat);
     };
@@ -357,8 +354,10 @@ export function usePbrMaterial(
   opts: UsePbrMaterialOptions = {}
 ): THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial | null {
   const { gl } = useThree();
-  const { tier, isMobile } = useQualityTier();
-  const active = tier === 'realistic' && (opts.enabled ?? true);
+  const perf = usePerformanceProfile();
+  const active = perf.spec.enablePbrTextures && (opts.enabled ?? true);
+  const prefer1k = perf.spec.prefer1kTextures;
+  const maxAniso = perf.spec.maxTextureAnisotropy;
   const [maps, setMaps] = useState<LoadedPbrMapSet | null>(null);
   const repeatKey = `${opts.repeat?.[0] ?? ''}:${opts.repeat?.[1] ?? ''}`;
 
@@ -368,14 +367,32 @@ export function usePbrMaterial(
       return;
     }
     let alive = true;
-    void loadPbrMapSet(gl, id, opts.repeat, { prefer1k: isMobile }).then((loaded) => {
-      if (alive) setMaps(loaded);
+    void loadPbrMapSet(gl, id, opts.repeat, { prefer1k }).then((loaded) => {
+      if (!alive || !loaded) {
+        if (alive) setMaps(loaded);
+        return;
+      }
+      // Adjust anisotropy dynamically for the active performance tier without re-fetching textures.
+      const clampAniso = (t: THREE.Texture | null) => {
+        if (!t) return;
+        const nextAniso = Math.min(t.anisotropy || maxAniso, maxAniso);
+        if (t.anisotropy !== nextAniso) {
+          t.anisotropy = nextAniso;
+          t.needsUpdate = true;
+        }
+      };
+      clampAniso(loaded.color);
+      clampAniso(loaded.normal);
+      clampAniso(loaded.roughness);
+      clampAniso(loaded.ao);
+      clampAniso(loaded.displacement);
+      setMaps(loaded);
     });
     return () => {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, gl, id, repeatKey, isMobile]);
+  }, [active, gl, id, repeatKey, prefer1k, maxAniso]);
 
   const material = useMemo(() => {
     if (!active || !maps) return null;

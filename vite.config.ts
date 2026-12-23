@@ -13,6 +13,7 @@ export default defineConfig({
     alias: {
       '@': srcDir,
     },
+    dedupe: ['three', 'react', 'react-dom'],
   },
   build: {
     target: 'es2022',

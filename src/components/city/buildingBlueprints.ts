@@ -1211,3 +1211,74 @@ export function createBuildingBlueprints(): Record<BuildingType, BuildingBluepri
     lake: all.lake,
   };
 }
+
+function disposeBlueprintRecord(record: Record<string, BuildingBlueprint>) {
+  const seen = new Set<THREE.BufferGeometry>();
+  Object.values(record).forEach((bp) => {
+    for (const geo of [bp.walls, bp.roof, bp.windows, bp.accent]) {
+      if (geo && !seen.has(geo)) {
+        seen.add(geo);
+        geo.dispose();
+      }
+    }
+  });
+}
+
+let sharedVariantBpCache: ReturnType<typeof createVariantBuildingBlueprints> | null = null;
+let sharedVariantBpRefs = 0;
+
+/**
+ * Ref-counted shared variant building geometry cache so multiple scene layers
+ * (InstancedBuildings, DistrictIslands, PlacedElementsAndDragLayer) share one GPU copy.
+ */
+export function acquireSharedVariantBuildingBlueprints(): {
+  blueprints: ReturnType<typeof createVariantBuildingBlueprints>;
+  release: () => void;
+} {
+  if (!sharedVariantBpCache) {
+    sharedVariantBpCache = createVariantBuildingBlueprints();
+  }
+  sharedVariantBpRefs += 1;
+  let released = false;
+  return {
+    blueprints: sharedVariantBpCache,
+    release: () => {
+      if (released) return;
+      released = true;
+      sharedVariantBpRefs = Math.max(0, sharedVariantBpRefs - 1);
+      if (sharedVariantBpRefs === 0 && sharedVariantBpCache) {
+        disposeBlueprintRecord(sharedVariantBpCache);
+        sharedVariantBpCache = null;
+      }
+    },
+  };
+}
+
+export function acquireSharedBuildingBlueprints(): {
+  blueprints: Record<BuildingType, BuildingBlueprint>;
+  release: () => void;
+} {
+  const { blueprints: all, release } = acquireSharedVariantBuildingBlueprints();
+  return {
+    blueprints: {
+      house: all.house,
+      garden: all.garden,
+      lighthouse: all.lighthouse,
+      observatory: all.observatory,
+      cafe: all.cafe,
+      lantern: all.lantern,
+      fountain: all.fountain,
+      school: all.school,
+      college: all.college,
+      university: all.university,
+      mosque: all.mosque,
+      playground: all.playground,
+      bazaar: all.bazaar,
+      shaheed_monument: all.shaheed_monument,
+      station: all.station,
+      monument: all.monument,
+      lake: all.lake,
+    },
+    release,
+  };
+}

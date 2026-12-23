@@ -179,3 +179,33 @@ export function createCityTextureSet(): CityTextureSet | null {
     },
   };
 }
+
+let sharedCityTextureSet: CityTextureSet | null = null;
+let sharedCityTextureRefs = 0;
+
+/**
+ * Ref-counted shared city procedural texture cache so scene layers never generate
+ * duplicate 256px CanvasTexture sets and only dispose when the last consumer unmounts.
+ */
+export function acquireSharedCityTextureSet(): {
+  textures: CityTextureSet | null;
+  release: () => void;
+} {
+  if (!sharedCityTextureSet) {
+    sharedCityTextureSet = createCityTextureSet();
+  }
+  sharedCityTextureRefs += 1;
+  let released = false;
+  return {
+    textures: sharedCityTextureSet,
+    release: () => {
+      if (released) return;
+      released = true;
+      sharedCityTextureRefs = Math.max(0, sharedCityTextureRefs - 1);
+      if (sharedCityTextureRefs === 0 && sharedCityTextureSet) {
+        sharedCityTextureSet.dispose();
+        sharedCityTextureSet = null;
+      }
+    },
+  };
+}

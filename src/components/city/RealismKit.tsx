@@ -10,6 +10,7 @@ import {
   type EnvironmentPresetId,
 } from '@/config/environmentPresets';
 import type { WeatherCategory } from '@/config/weatherConfig';
+import { usePerformanceProfile } from '@/lib/performanceProfile';
 import { useQualityTier } from '@/lib/qualityTier';
 
 export type HdriMood = 'day' | 'dusk' | 'night';
@@ -139,6 +140,8 @@ export const ProceduralEnvironment: React.FC<ProceduralEnvironmentProps> = ({
 }) => {
   const { gl, scene } = useThree();
   const { tier } = useQualityTier();
+  const perf = usePerformanceProfile();
+  const iblEnabled = enabled && perf.spec.enableIbl;
   const preset = useMemo(() => getEnvironmentPreset(presetId), [presetId]);
   const mood = useMemo(
     () => resolveHdriMood({ isLight, weatherId, timeTravelActive, timeTravelMidYear }),
@@ -147,10 +150,10 @@ export const ProceduralEnvironment: React.FC<ProceduralEnvironmentProps> = ({
 
   // Target HDRI asset URL & friendly label
   const targetSpec = useMemo(() => {
-    const useMobile = isMobile && (presetId === 'city-default' || tier === 'standard');
+    const use1k = isMobile || perf.spec.hdriResolution === '1k' || tier === 'standard';
     if (preset.hdriAssetId) {
       const entry = getAssetEntry(preset.hdriAssetId);
-      const url = useMobile && entry.lod?.mobile ? entry.lod.mobile : entry.path;
+      const url = use1k && entry.lod?.mobile ? entry.lod.mobile : entry.path;
       return {
         key: `${presetId}:${url}`,
         url,
@@ -159,16 +162,14 @@ export const ProceduralEnvironment: React.FC<ProceduralEnvironmentProps> = ({
       };
     }
     const entry = getAssetEntry(`hdri-${mood}`);
-    // PMREMGenerator always downsamples to a 256x256 cube-UV map; the 1k ambient HDR
-    // yields identical IBL lighting while cutting bandwidth and JS decode time by ~4x.
-    const url = entry.lod?.mobile ?? entry.path;
+    const url = use1k && entry.lod?.mobile ? entry.lod.mobile : entry.path;
     return {
       key: `city-default-${mood}:${url}`,
       url,
       label: `Harbor ${mood === 'day' ? 'Day' : mood === 'dusk' ? 'Dusk' : 'Night'}`,
       rotationY: preset.rotationY,
     };
-  }, [preset, presetId, mood, isMobile, tier]);
+  }, [preset, presetId, mood, isMobile, tier, perf.spec.hdriResolution]);
 
   const targetIntensity = useMemo(() => {
     const lighting = isLight ? preset.day : preset.night;
@@ -191,9 +192,13 @@ export const ProceduralEnvironment: React.FC<ProceduralEnvironmentProps> = ({
   targetRotationRef.current = preset.rotationY;
   targetIntensityRef.current = targetIntensity;
 
-  // Fallback RoomEnvironment while HDRI is absent or loading initially
-  const roomFallbackNeeded = activeEnv === null;
+  // Fallback RoomEnvironment while HDRI is absent or loading initially (skipped when IBL disabled on low-end tiers)
+  const roomFallbackNeeded = iblEnabled && activeEnv === null;
   useEffect(() => {
+    if (!iblEnabled) {
+      scene.environment = null;
+      return;
+    }
     if (!roomFallbackNeeded) return;
     const pmrem = new THREE.PMREMGenerator(gl);
     const room = new RoomEnvironment();
@@ -208,11 +213,11 @@ export const ProceduralEnvironment: React.FC<ProceduralEnvironmentProps> = ({
       target.dispose();
       pmrem.dispose();
     };
-  }, [gl, scene, isLight, roomFallbackNeeded]);
+  }, [gl, scene, isLight, roomFallbackNeeded, iblEnabled]);
 
   // Apply loaded HDRI PMREM texture & orientation cleanly
   useEffect(() => {
-    if (!activeEnv) return;
+    if (!iblEnabled || !activeEnv) return;
     scene.environment = activeEnv.tex;
     if ('environmentRotation' in scene && scene.environmentRotation instanceof THREE.Euler) {
       scene.environmentRotation.y = activeEnv.rotationY;
@@ -222,7 +227,7 @@ export const ProceduralEnvironment: React.FC<ProceduralEnvironmentProps> = ({
         scene.environment = null;
       }
     };
-  }, [scene, activeEnv]);
+  }, [scene, activeEnv, iblEnabled]);
 
   // Dispose LRU cache on unmount
   useEffect(() => {
@@ -233,9 +238,9 @@ export const ProceduralEnvironment: React.FC<ProceduralEnvironmentProps> = ({
     };
   }, []);
 
-  // Lazy-load the active HDRI environment on demand (skip while hidden behind non-3D routes)
+  // Lazy-load the active HDRI environment on demand (skip while hidden behind non-3D routes or when IBL disabled)
   useEffect(() => {
-    if (!enabled) return;
+    if (!iblEnabled) return;
     if (activeKeyRef.current === targetSpec.key) {
       environmentStore.setLoaded(targetSpec.label, null);
       return;

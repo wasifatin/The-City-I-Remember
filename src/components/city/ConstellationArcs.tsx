@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { Line } from '@react-three/drei';
 import * as THREE from 'three';
@@ -34,8 +34,8 @@ export const ConstellationArcs: React.FC<ConstellationArcsProps> = ({
   reducedMotion,
 }) => {
   const isLight = themeMode === 'light';
-  const [seqProgress, setSeqProgress] = useState(1);
-  const seqRef = useRef(0);
+  const seqRef = useRef(reducedMotion ? 1 : 0);
+  const arcsGroupRef = useRef<THREE.Group>(null);
   const beadsRef = useRef<THREE.Group>(null);
 
   const buildingByMemId = useMemo(() => {
@@ -115,20 +115,27 @@ export const ConstellationArcs: React.FC<ConstellationArcsProps> = ({
     return result;
   }, [layerEnabled, selectedMemoryId, connectedMemories, echoBackId, buildingByMemId]);
 
-  // Sequential ~1.2s reveal animation when arcs appear
+  // Sequential ~1.1s fade-in reveal without triggering React re-renders per frame
   useEffect(() => {
     if (arcs.length === 0) return;
-    seqRef.current = reducedMotion ? 1 : 0;
-    setSeqProgress(reducedMotion ? 1 : 0.05);
+    seqRef.current = reducedMotion ? 1 : 0.05;
   }, [selectedMemoryId, arcs.length, reducedMotion]);
 
   useFrame((state, delta) => {
-    if (seqRef.current < 1 && arcs.length > 0) {
+    if (seqRef.current < 1 && arcs.length > 0 && arcsGroupRef.current) {
       seqRef.current = reducedMotion ? 1 : Math.min(1, seqRef.current + delta / 1.1);
-      const stepped = seqRef.current >= 1 ? 1 : Math.round(seqRef.current * 10) / 10;
-      if (stepped > seqProgress || stepped === 1) {
-        setSeqProgress(stepped);
-      }
+      let idx = 0;
+      arcsGroupRef.current.traverse((obj) => {
+        const mesh = obj as THREE.Mesh & { material?: THREE.Material & { opacity?: number } };
+        if (mesh.material && typeof mesh.material.opacity === 'number') {
+          const arc = arcs[idx];
+          const baseOp = arc?.isEcho ? 0.92 : 0.78;
+          const threshold = (idx / Math.max(1, arcs.length)) * 0.65;
+          const localProgress = Math.max(0, Math.min(1, (seqRef.current - threshold) / 0.35));
+          mesh.material.opacity = baseOp * localProgress;
+          idx += 1;
+        }
+      });
     }
 
     if (!beadsRef.current || reducedMotion) return;
@@ -155,18 +162,11 @@ export const ConstellationArcs: React.FC<ConstellationArcsProps> = ({
         </lineSegments>
       )}
 
-      {arcs.map((arc, idx) => {
-        const threshold = idx / Math.max(1, arcs.length);
-        const localProgress = Math.max(
-          0,
-          Math.min(1, (seqProgress - threshold * 0.65) / 0.35)
-        );
-        const visibleCount = Math.max(2, Math.floor(arc.points.length * localProgress));
-        const slicedPoints = arc.points.slice(0, visibleCount);
-        return (
+      <group ref={arcsGroupRef}>
+        {arcs.map((arc) => (
           <Line
             key={arc.id}
-            points={slicedPoints}
+            points={arc.points}
             color={
               arc.isEcho
                 ? isLight
@@ -178,10 +178,10 @@ export const ConstellationArcs: React.FC<ConstellationArcsProps> = ({
             }
             lineWidth={arc.isEcho ? 2.1 : 1.5}
             transparent
-            opacity={arc.isEcho ? 0.92 : 0.78}
+            opacity={reducedMotion ? (arc.isEcho ? 0.92 : 0.78) : 0.04}
           />
-        );
-      })}
+        ))}
+      </group>
 
       <group ref={beadsRef}>
         {arcs.map((arc) => (

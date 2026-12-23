@@ -3,17 +3,18 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { getAssetEntry, type AssetId } from '@/config/assetManifest';
+import {
+  DRACO_DECODER_PATH,
+  getSharedKtx2Loader,
+} from '@/components/city/gltfLoader';
 import {
   ModelErrorBoundary,
   normalizeModelMetrics,
   useAssetAvailable,
 } from '@/components/city/RealModel';
+import { usePerformanceProfile } from '@/lib/performanceProfile';
 import { useQualityTier } from '@/lib/qualityTier';
-
-const DRACO_DECODER_PATH = '/assets/draco/gltf/';
-const BASIS_TRANSCODER_PATH = '/assets/basis/';
 
 export const MAX_ANIMATED_CITIZENS = 40;
 export const MAX_ANIMATED_DISTANCE = 36;
@@ -58,25 +59,7 @@ export function shouldUseAnimatedRig(opts: {
   return true;
 }
 
-let sharedKtx2: KTX2Loader | null = null;
-let sharedKtx2Gl: THREE.WebGLRenderer | null = null;
-
-function getKtx2(gl: THREE.WebGLRenderer): KTX2Loader | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    if (!sharedKtx2 || sharedKtx2Gl !== gl) {
-      sharedKtx2?.dispose();
-      const loader = new KTX2Loader();
-      loader.setTranscoderPath(BASIS_TRANSCODER_PATH);
-      loader.detectSupport(gl);
-      sharedKtx2 = loader;
-      sharedKtx2Gl = gl;
-    }
-    return sharedKtx2;
-  } catch {
-    return null;
-  }
-}
+// Uses shared KTX2Loader instance from gltfLoader.ts to avoid duplicating WebAssembly transcoders.
 
 interface InnerRigProps {
   id: AssetId;
@@ -104,7 +87,7 @@ const LoadedSkinnedRig: React.FC<InnerRigProps> = ({
   const { gl } = useThree();
   const entry = getAssetEntry(id);
   const gltf = useGLTF(url, DRACO_DECODER_PATH, true, (loader) => {
-    const ktx2 = getKtx2(gl);
+    const ktx2 = getSharedKtx2Loader(gl);
     if (ktx2) {
       loader.setKTX2Loader(ktx2 as unknown as Parameters<typeof loader.setKTX2Loader>[0]);
     }
@@ -176,9 +159,18 @@ const LoadedSkinnedRig: React.FC<InnerRigProps> = ({
     activeActionRef.current = nextAction;
   }, [gltf.animations, activeClip, timeScale, reducedMotion, rig.mixer]);
 
+  const perf = usePerformanceProfile();
+  const accumDeltaRef = useRef(0);
+  const frameStepRef = useRef(0);
+  const divisor = perf.spec.animationTickDivisor;
+
   useFrame((_, delta) => {
     if (sharedMixers || reducedMotion) return;
-    rig.mixer.update(Math.min(delta, 0.05));
+    accumDeltaRef.current += Math.min(delta, 0.05);
+    frameStepRef.current = (frameStepRef.current + 1) % divisor;
+    if (frameStepRef.current !== 0) return;
+    rig.mixer.update(Math.min(accumDeltaRef.current, 0.12));
+    accumDeltaRef.current = 0;
   });
 
   return (

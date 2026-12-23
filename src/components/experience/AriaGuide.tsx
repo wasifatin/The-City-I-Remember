@@ -287,12 +287,12 @@ export const AriaGuide: React.FC = () => {
     <section
       role="dialog"
       aria-label="Aria, your city guide"
-      className={`aria-card diary-scroll fixed inset-x-3 z-30 max-h-[46dvh] overflow-y-auto md:inset-x-auto md:left-[16.5rem] md:max-h-[calc(100dvh-140px)] md:w-[390px] ${
-        timeTravelLayerOn ? 'bottom-36 md:bottom-[14.25rem]' : 'bottom-[4.25rem] md:bottom-5'
+      className={`aria-card fixed inset-x-3 z-30 flex max-h-[min(52dvh,420px)] flex-col overflow-hidden md:inset-x-auto md:left-[15.25rem] md:max-h-[calc(100dvh-168px)] md:w-[372px] lg:left-[16.5rem] lg:max-h-[calc(100dvh-140px)] lg:w-[390px] ${
+        timeTravelLayerOn ? 'bottom-36 md:bottom-[14.25rem]' : 'bottom-[4.25rem] md:bottom-[4.5rem] lg:bottom-5'
       }`}
     >
-      <div className="flex items-start gap-3">
-        <GuideAvatar speaking={speaking} size={60} />
+      <div className="flex shrink-0 items-start gap-3">
+        <GuideAvatar speaking={speaking} size={52} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">
             <p className="font-ui-label text-[11px] uppercase tracking-[0.18em] opacity-70">Aria · AI guide</p>
@@ -311,69 +311,71 @@ export const AriaGuide: React.FC = () => {
               </button>
             </div>
           </div>
-          <h2 className="mt-1 text-lg leading-tight">{customReply ? 'Aria answers' : step.title}</h2>
+          <h2 className="mt-0.5 text-base leading-tight sm:text-lg">{customReply ? 'Aria answers' : step.title}</h2>
         </div>
       </div>
 
-      <p className="mt-3 min-h-[3.6rem] text-sm leading-relaxed" aria-live="polite">
-        {typed}
-      </p>
+      <div className="diary-scroll mt-2 min-h-0 flex-1 overflow-y-auto pr-1">
+        <p className="text-sm leading-relaxed" aria-live="polite">
+          {typed}
+        </p>
 
-      {customReply?.actionId && customReply.actionLabel && (
-        <button
-          type="button"
-          className="aria-primary mt-2"
-          onClick={() => runAction(customReply.actionId)}
-        >
-          {customReply.actionLabel}
-        </button>
-      )}
-
-      {!customReply && step.actionId && step.actionLabel && (
-        <button type="button" className="aria-primary mt-2" onClick={() => runAction(step.actionId)}>
-          {step.actionLabel}
-        </button>
-      )}
-
-      <form onSubmit={handleQuestionSubmit} className="mt-3 flex items-center gap-1.5">
-        <label htmlFor="aria-guide-ask-input" className="sr-only">
-          Ask Aria a question
-        </label>
-        <input
-          id="aria-guide-ask-input"
-          type="text"
-          value={questionInput}
-          onChange={(e) => setQuestionInput(e.target.value)}
-          placeholder={
-            isNewUserOnboarding ? 'Ask Aria how to build your world...' : 'Ask Aria anything...'
-          }
-          className="flex-1 rounded-full border border-white/15 bg-black/25 px-3 py-1.5 text-xs text-inherit placeholder:opacity-60 focus:border-cyan-300/60 focus:outline-none"
-        />
-        <button type="submit" className="aria-icon" aria-label="Send question to Aria">
-          <Send size={14} aria-hidden="true" />
-        </button>
-      </form>
-
-      <div className="mt-2.5 flex flex-wrap gap-1.5" aria-label="Quick questions">
-        {faqList.map((item) => (
+        {customReply?.actionId && customReply.actionLabel && (
           <button
-            key={item.q}
             type="button"
-            className="aria-chip"
-            onClick={() =>
-              setCustomReply({
-                answer: item.a,
-                actionId: item.actionId,
-                actionLabel: item.actionLabel,
-              })
-            }
+            className="aria-primary mt-2"
+            onClick={() => runAction(customReply.actionId)}
           >
-            {item.q}
+            {customReply.actionLabel}
           </button>
-        ))}
+        )}
+
+        {!customReply && step.actionId && step.actionLabel && (
+          <button type="button" className="aria-primary mt-2" onClick={() => runAction(step.actionId)}>
+            {step.actionLabel}
+          </button>
+        )}
+
+        <form onSubmit={handleQuestionSubmit} className="mt-2.5 flex items-center gap-1.5">
+          <label htmlFor="aria-guide-ask-input" className="sr-only">
+            Ask Aria a question
+          </label>
+          <input
+            id="aria-guide-ask-input"
+            type="text"
+            value={questionInput}
+            onChange={(e) => setQuestionInput(e.target.value)}
+            placeholder={
+              isNewUserOnboarding ? 'Ask Aria how to build your world...' : 'Ask Aria anything...'
+            }
+            className="flex-1 rounded-full border border-white/15 bg-black/25 px-3 py-1.5 text-xs text-inherit placeholder:opacity-60 focus:border-cyan-300/60 focus:outline-none"
+          />
+          <button type="submit" className="aria-icon" aria-label="Send question to Aria">
+            <Send size={14} aria-hidden="true" />
+          </button>
+        </form>
+
+        <div className="mt-2 flex flex-wrap gap-1.5" aria-label="Quick questions">
+          {faqList.map((item) => (
+            <button
+              key={item.q}
+              type="button"
+              className="aria-chip"
+              onClick={() =>
+                setCustomReply({
+                  answer: item.a,
+                  actionId: item.actionId,
+                  actionLabel: item.actionLabel,
+                })
+              }
+            >
+              {item.q}
+            </button>
+          ))}
+        </div>
       </div>
 
-      <div className="mt-4 flex items-center justify-between gap-2">
+      <div className="mt-2.5 flex shrink-0 items-center justify-between gap-2 border-t border-white/10 pt-2.5">
         <div className="flex items-center gap-2">
           <div className="flex gap-1" aria-hidden="true">
             {steps.map((_, i) => (

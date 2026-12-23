@@ -119,7 +119,7 @@ const CityWorkspace: React.FC = () => {
     route === '/credits';
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-midnight text-cream">
+    <div className="relative h-dvh w-full overflow-hidden bg-midnight text-cream">
       {/* First-focus accessibility skip links */}
       <nav aria-label="Skip navigation" className="skip-links">
         <a href="#main-content" className="skip-link-btn">

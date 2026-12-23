@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import type { CityBuilding } from '@/lib/api/types';
 import { futureFx } from '@/lib/futureFx';
 import { playAnimalSound } from '@/lib/animalSounds';
+import { usePerformanceProfile } from '@/lib/performanceProfile';
 import {
   UploadedCatModel,
   UploadedCowModel,
@@ -510,10 +511,24 @@ export const AnimalLife: React.FC<{ buildings: CityBuilding[]; reducedMotion: bo
     DEFS.map((_, i) => ({ mode: 'idle', phase: i * 1.53 }))
   );
 
+  const perf = usePerformanceProfile();
+  const maxAnimals = perf.activeProfile === 'fallback'
+    ? 6
+    : perf.activeProfile === 'performance'
+      ? 12
+      : DEFS.length;
+  const animTickRef = useRef(0);
+  const animAccumRef = useRef(0);
+
   useFrame((state, delta) => {
-    const dt = Math.min(delta, 0.05);
+    animAccumRef.current += Math.min(delta, 0.05);
+    animTickRef.current = (animTickRef.current + 1) % perf.spec.animationTickDivisor;
+    if (animTickRef.current !== 0 && state.clock.elapsedTime > 0.1) return;
+    const dt = Math.min(animAccumRef.current, 0.12);
+    animAccumRef.current = 0;
     const t = state.clock.elapsedTime;
-    DEFS.forEach((def, i) => {
+    for (let i = 0; i < maxAnimals; i++) {
+      const def = DEFS[i];
       const g = groupRefs.current[i];
       const rt = runtime[i];
       if (!g) return;
@@ -683,12 +698,12 @@ export const AnimalLife: React.FC<{ buildings: CityBuilding[]; reducedMotion: bo
           });
         }
       }
-    });
+    }
   });
 
   return (
     <group>
-      {DEFS.map((def, i) => {
+      {DEFS.slice(0, maxAnimals).map((def, i) => {
         const scale = SCALE[def.species] * (0.94 + rand(i + 5) * 0.12);
         const hit = HIT[def.species];
         return (

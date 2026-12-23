@@ -2,12 +2,15 @@ import React, { Component, Suspense, useEffect, useMemo, useRef, useState } from
 import { useFrame, useThree } from '@react-three/fiber';
 import { Detailed, useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
-import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
+import {
+  DRACO_DECODER_PATH,
+  getSharedKtx2Loader,
+} from '@/components/city/gltfLoader';
 import { getAssetEntry, type AssetId } from '@/config/assetManifest';
+import { hasGeneratedAsset } from '@/config/generatedAssets';
 import { useQualityTier } from '@/lib/qualityTier';
 
-const DRACO_DECODER_PATH = '/assets/draco/gltf/';
-const BASIS_TRANSCODER_PATH = '/assets/basis/';
+useGLTF.setDecoderPath(DRACO_DECODER_PATH);
 const GLB_MAGIC = 0x46546c67; // "glTF" little-endian
 
 export interface RealModelInstance {
@@ -48,9 +51,6 @@ function markAssetFailed(url: string) {
   availabilityListeners.forEach((listener) => listener());
 }
 
-let sharedKtx2Loader: KTX2Loader | null = null;
-let sharedKtx2Renderer: THREE.WebGLRenderer | null = null;
-
 function warnOnce(key: string, message: string, error?: unknown) {
   if (warnedAssets.has(key)) return;
   warnedAssets.add(key);
@@ -58,24 +58,6 @@ function warnOnce(key: string, message: string, error?: unknown) {
     console.warn(`[RealModel:${key}] ${message}`, error);
   } else {
     console.warn(`[RealModel:${key}] ${message}`);
-  }
-}
-
-function getSharedKtx2Loader(gl: THREE.WebGLRenderer): KTX2Loader | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    if (!sharedKtx2Loader || sharedKtx2Renderer !== gl) {
-      sharedKtx2Loader?.dispose();
-      const loader = new KTX2Loader();
-      loader.setTranscoderPath(BASIS_TRANSCODER_PATH);
-      loader.detectSupport(gl);
-      sharedKtx2Loader = loader;
-      sharedKtx2Renderer = gl;
-    }
-    return sharedKtx2Loader;
-  } catch (err) {
-    warnOnce('ktx2-init', 'Could not initialize KTX2Loader; continuing without KTX2.', err);
-    return null;
   }
 }
 
@@ -482,7 +464,12 @@ export function useAssetAvailable(id: AssetId | null): {
   }));
 
   useEffect(() => {
+    const isTestEnv = import.meta.env.MODE === 'test';
     if (!id || !entry || tier !== 'realistic' || entry.kind !== 'model') {
+      setAvailability({ high: false, low: false, checked: true });
+      return;
+    }
+    if (!isTestEnv && !hasGeneratedAsset(entry.path)) {
       setAvailability({ high: false, low: false, checked: true });
       return;
     }
@@ -502,7 +489,10 @@ export function useAssetAvailable(id: AssetId | null): {
     availabilityListeners.add(syncFromCache);
     const check = async () => {
       const high = await probeModelUrl(entry.path, id);
-      const low = entry.lod?.low ? await probeModelUrl(entry.lod.low, id, { quiet: true }) : false;
+      const low =
+        entry.lod?.low && (isTestEnv || hasGeneratedAsset(entry.lod.low))
+          ? await probeModelUrl(entry.lod.low, id, { quiet: true })
+          : false;
       if (alive) setAvailability({ high, low, checked: true });
     };
     void check();

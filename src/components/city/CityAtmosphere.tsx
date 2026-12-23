@@ -11,8 +11,8 @@ import {
   type EnvironmentPresetId,
 } from '@/config/environmentPresets';
 import { getSunDirectionForHdri, resolveHdriMood } from '@/components/city/RealismKit';
-import { ASSET_BUDGETS } from '@/config/assetManifest';
-import { qualityTier, useQualityTier } from '@/lib/qualityTier';
+import { usePerformanceProfile } from '@/lib/performanceProfile';
+import { useQualityTier } from '@/lib/qualityTier';
 
 const DAY_WEATHER_TINTS: Record<
   WeatherCategory,
@@ -54,14 +54,18 @@ export const CityAtmosphere: React.FC<CityAtmosphereProps> = ({
   timeTravelActive,
   timeTravelMidYear,
   autoLowFpsDisabled,
-  shadowMapSize = 2048,
-  onLowFpsTrigger,
+  shadowMapSize = 1024,
+  onLowFpsTrigger: _onLowFpsTrigger,
 }) => {
   const { gl, scene } = useThree();
   const activeWeather = weatherEnabled ? weatherPreset : WEATHER_PRESETS.peace;
   const isLight = themeMode === 'light';
   const { tier } = useQualityTier();
+  const perf = usePerformanceProfile();
   const isRealistic = tier === 'realistic';
+  const effectiveShadowSize = perf.spec.shadowMapSize || shadowMapSize;
+  const shadowsEnabled = perf.spec.shadows;
+  const iblBoost = perf.spec.enableIbl ? 0 : isLight ? 0.16 : 0.14;
   const preset = useMemo(() => getEnvironmentPreset(presetId), [presetId]);
   const lightingCfg = isLight ? preset.day : preset.night;
 
@@ -117,10 +121,6 @@ export const CityAtmosphere: React.FC<CityAtmosphereProps> = ({
   const modernTint = useMemo(() => new THREE.Color('#D5E3EE'), []);
   const weatherBgMix = useMemo(() => new THREE.Color(), []);
 
-  // Rolling FPS tracker for automatic low-FPS fallback (>22ms for 3+ seconds)
-  const lowFpsAccumRef = useRef(0);
-  const triggeredFallbackRef = useRef(false);
-
   const skyGeo = useMemo(() => new THREE.SphereGeometry(148, 32, 18), []);
   useEffect(() => () => skyGeo.dispose(), [skyGeo]);
 
@@ -146,6 +146,8 @@ export const CityAtmosphere: React.FC<CityAtmosphereProps> = ({
     return arr;
   }, []);
 
+  const starCount = Math.max(24, Math.round(240 * perf.spec.particleDensityScale));
+  const rainCount = Math.max(36, Math.round(260 * perf.spec.particleDensityScale));
   const lanternSeeds = useMemo(
     () =>
       Array.from({ length: 42 }).map((_, i) => ({
@@ -157,24 +159,18 @@ export const CityAtmosphere: React.FC<CityAtmosphereProps> = ({
       })),
     []
   );
+  const visibleLanternSeeds = useMemo(
+    () =>
+      lanternSeeds.slice(
+        0,
+        Math.max(8, Math.round(lanternSeeds.length * perf.spec.particleDensityScale))
+      ),
+    [lanternSeeds, perf.spec.particleDensityScale]
+  );
 
   useFrame((state, delta) => {
-    const downgradeSec = ASSET_BUDGETS.downgradeFrameMsThreshold / 1000;
-    const sustainedSec = ASSET_BUDGETS.downgradeSustainedMs / 1000;
-    if (enteredCity && !triggeredFallbackRef.current && delta > downgradeSec && delta < 0.5) {
-      lowFpsAccumRef.current += delta;
-      if (lowFpsAccumRef.current >= sustainedSec) {
-        triggeredFallbackRef.current = true;
-        if (qualityTier.isRealistic()) {
-          qualityTier.downgrade(
-            'Switched to Standard graphics to keep frame rate smooth (frame time stayed above 22 ms for 3s).'
-          );
-        }
-        onLowFpsTrigger();
-      }
-    } else {
-      lowFpsAccumRef.current = Math.max(0, lowFpsAccumRef.current - delta * 0.5);
-    }
+    // AdaptivePerformanceGovernor handles hysteresis FPS scaling; no duplicate timer needed here.
+    void _onLowFpsTrigger;
 
     // Smooth cinematic cross-fade between Day/Night & environment presets (~1.6s)
     const alpha = reducedMotion ? 1 : Math.min(1, delta * 1.6);
@@ -242,7 +238,7 @@ export const CityAtmosphere: React.FC<CityAtmosphereProps> = ({
       ambientRef.current.color.lerp(targetAmbColor, alpha);
       ambientRef.current.intensity = THREE.MathUtils.lerp(
         ambientRef.current.intensity,
-        lightingCfg.ambientIntensity,
+        lightingCfg.ambientIntensity + iblBoost,
         alpha
       );
     }
@@ -252,7 +248,7 @@ export const CityAtmosphere: React.FC<CityAtmosphereProps> = ({
       hemiRef.current.groundColor.lerp(targetHemiGround, alpha);
       hemiRef.current.intensity = THREE.MathUtils.lerp(
         hemiRef.current.intensity,
-        lightingCfg.hemiIntensity,
+        lightingCfg.hemiIntensity + iblBoost * 0.75,
         alpha
       );
     }
@@ -306,8 +302,21 @@ export const CityAtmosphere: React.FC<CityAtmosphereProps> = ({
   });
 
   const showParticles = !calmMode && !autoLowFpsDisabled && !reducedMotion;
-  const showDuskShafts = (isRealistic || preset.effects.duskGlow) && mood === 'dusk' && showParticles;
+  const showDuskShafts =
+    (isRealistic || preset.effects.duskGlow) &&
+    mood === 'dusk' &&
+    showParticles &&
+    perf.activeProfile !== 'performance' &&
+    perf.activeProfile !== 'fallback';
   const showNightStars = showParticles && (!isLight || activeWeather.particleKind === 'dust');
+
+  useEffect(() => {
+    starsRef.current?.geometry.setDrawRange(0, starCount);
+  }, [starCount, showNightStars]);
+
+  useEffect(() => {
+    rainRef.current?.geometry.setDrawRange(0, rainCount);
+  }, [rainCount, showParticles, weatherEnabled, activeWeather.particleKind]);
 
   return (
     <>
@@ -349,25 +358,25 @@ export const CityAtmosphere: React.FC<CityAtmosphereProps> = ({
       <ambientLight
         ref={ambientRef}
         color={lightingCfg.ambientColor}
-        intensity={lightingCfg.ambientIntensity}
+        intensity={lightingCfg.ambientIntensity + iblBoost}
       />
       <hemisphereLight
         ref={hemiRef}
         color={lightingCfg.hemiSky}
         groundColor={lightingCfg.hemiGround}
-        intensity={lightingCfg.hemiIntensity}
+        intensity={lightingCfg.hemiIntensity + iblBoost * 0.75}
       />
       <directionalLight
         ref={keyLightRef}
         position={lightingCfg.sunPosition}
         color={lightingCfg.sunColor}
         intensity={lightingCfg.sunIntensity}
-        castShadow
+        castShadow={shadowsEnabled}
         shadow-radius={3}
         shadow-bias={isRealistic ? -0.00035 : -0.0005}
         shadow-normalBias={isRealistic ? 0.025 : 0.035}
-        shadow-mapSize-width={shadowMapSize}
-        shadow-mapSize-height={shadowMapSize}
+        shadow-mapSize-width={effectiveShadowSize}
+        shadow-mapSize-height={effectiveShadowSize}
         shadow-camera-near={5}
         shadow-camera-far={135}
         shadow-camera-left={-48}
@@ -473,7 +482,7 @@ export const CityAtmosphere: React.FC<CityAtmosphereProps> = ({
       {/* Festival of Lights rising lanterns */}
       {festivalLightsActive && (
         <group ref={lanternsRef}>
-          {lanternSeeds.map((seed, idx) => (
+          {visibleLanternSeeds.map((seed, idx) => (
             <mesh key={idx} position={[seed.x, seed.y, seed.z]}>
               <cylinderGeometry args={[0.14, 0.1, 0.25, 6]} />
               <meshStandardMaterial

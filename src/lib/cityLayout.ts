@@ -98,6 +98,47 @@ export function layoutDistrictBuildings(
   return placed;
 }
 
+const candidateGridCache = new Map<DistrictId, ReadonlyArray<{ dx: number; dz: number }>>();
+
+function getBaseCandidates(districtId: DistrictId, maxOffset: number): ReadonlyArray<{ dx: number; dz: number }> {
+  const key = districtId;
+  const cached = candidateGridCache.get(key);
+  if (cached) return cached;
+  const footprint = DISTRICT_FOOTPRINTS[districtId];
+  const step = 3.0;
+  const out: { dx: number; dz: number }[] = [];
+  for (let gx = -9; gx <= 9; gx += step) {
+    for (let gz = -9; gz <= 9; gz += step) {
+      const dist = Math.hypot(gx, gz);
+      if (dist < footprint.plazaRadius + 0.65) continue;
+      if (dist > maxOffset) continue;
+      if (Math.abs(gx) < footprint.roadHalfWidth + 0.55) continue;
+      if (Math.abs(gz) < footprint.roadHalfWidth + 0.55) continue;
+      out.push({ dx: gx, dz: gz });
+    }
+  }
+  candidateGridCache.set(key, out);
+  return out;
+}
+
+function hasCollisionFast(
+  list: ReadonlyArray<{ posX: number; posZ: number }>,
+  x: number,
+  z: number,
+  minDist: number
+): boolean {
+  const minDistSq = minDist * minDist;
+  for (let i = 0; i < list.length; i += 1) {
+    const b = list[i];
+    const dx = b.posX - x;
+    if (dx > minDist || dx < -minDist) continue;
+    const dz = b.posZ - z;
+    if (dz > minDist || dz < -minDist) continue;
+    if (dx * dx + dz * dz < minDistSq) return true;
+  }
+  return false;
+}
+
 /**
  * Finds the next free deterministic parcel inside a district (mirroring the
  * server-side `create_memory_with_building` PL/pgSQL placement + overflow rings)
@@ -113,20 +154,7 @@ export function findNextFreeBuildingSlot(
   const rng = createSeededRng(seed);
   const districtExisting = existingBuildings.filter((b) => b.districtId === districtId);
 
-  const step = 3.0;
-  const maxOffset = footprint.radius - 2.0;
-  const candidates: { dx: number; dz: number }[] = [];
-
-  for (let gx = -9; gx <= 9; gx += step) {
-    for (let gz = -9; gz <= 9; gz += step) {
-      const dist = Math.hypot(gx, gz);
-      if (dist < footprint.plazaRadius + 0.65) continue;
-      if (dist > maxOffset) continue;
-      if (Math.abs(gx) < footprint.roadHalfWidth + 0.55) continue;
-      if (Math.abs(gz) < footprint.roadHalfWidth + 0.55) continue;
-      candidates.push({ dx: gx, dz: gz });
-    }
-  }
+  const candidates = [...getBaseCandidates(districtId, footprint.radius - 2.0)];
 
   for (let i = candidates.length - 1; i > 0; i -= 1) {
     const j = Math.floor(rng() * (i + 1));
@@ -138,14 +166,11 @@ export function findNextFreeBuildingSlot(
     const dz = cell.dz + (rng() - 0.5) * 0.72;
     if (Math.abs(dx) < footprint.roadHalfWidth + 0.45) continue;
     if (Math.abs(dz) < footprint.roadHalfWidth + 0.45) continue;
-    if (Math.hypot(dx, dz) > footprint.radius - 1.55) continue;
+    if (dx * dx + dz * dz > (footprint.radius - 1.55) ** 2) continue;
 
     const posX = Number((footprint.centerX + dx).toFixed(2));
     const posZ = Number((footprint.centerZ + dz).toFixed(2));
-    const collides = districtExisting.some(
-      (b) => Math.hypot(b.posX - posX, b.posZ - posZ) < 2.75
-    );
-    if (!collides) {
+    if (!hasCollisionFast(districtExisting, posX, posZ, 2.75)) {
       return {
         posX,
         posZ,
@@ -161,10 +186,7 @@ export function findNextFreeBuildingSlot(
     const angle = (((seed % 360) + i * 15) * Math.PI) / 180;
     const posX = Number((footprint.centerX + Math.cos(angle) * ring).toFixed(2));
     const posZ = Number((footprint.centerZ + Math.sin(angle) * ring).toFixed(2));
-    const collides = existingBuildings.some(
-      (b) => Math.hypot(b.posX - posX, b.posZ - posZ) < 2.85
-    );
-    if (!collides) {
+    if (!hasCollisionFast(existingBuildings, posX, posZ, 2.85)) {
       return {
         posX,
         posZ,

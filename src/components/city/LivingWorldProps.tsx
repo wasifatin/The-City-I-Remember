@@ -32,7 +32,7 @@ import {
   type WorldColliders,
 } from '@/components/city/worldColliders';
 import { resolveSceneItemTransform, type SceneItemTransform } from '@/config/worldElementsRegistry';
-import { useQualityTier } from '@/lib/qualityTier';
+import { usePerformanceProfile } from '@/lib/performanceProfile';
 import type { CityBuilding, DistrictId } from '@/lib/api/types';
 
 const NOOP_RAYCAST: THREE.Object3D['raycast'] = () => {};
@@ -119,7 +119,11 @@ export const LivingWaterfallFountain: React.FC<{
   const ripple2Ref = useRef<THREE.Mesh>(null);
   const plumeRef = useRef<THREE.Mesh>(null);
   const dummy = useMemo(() => new THREE.Object3D(), []);
+  const perf = usePerformanceProfile();
   const count = 180;
+  const activeDropletCount = Math.max(24, Math.round(count * perf.spec.particleDensityScale));
+  const dropletTickRef = useRef(0);
+  const dropletAccumRef = useRef(0);
 
   const basinGeom = useMemo(() => createFountainBasinGeometry(), []);
   const columnGeom = useMemo(() => createFountainColumnGeometry(), []);
@@ -147,12 +151,17 @@ export const LivingWaterfallFountain: React.FC<{
   }, [basinGeom, columnGeom]);
 
   useFrame(({ clock }, delta) => {
-    const dt = Math.min(delta, 0.05);
     const t = clock.getElapsedTime();
+    dropletAccumRef.current += Math.min(delta, 0.05);
+    dropletTickRef.current = (dropletTickRef.current + 1) % perf.spec.animationTickDivisor;
+    const shouldStepDroplets = dropletTickRef.current === 0 || clock.elapsedTime < 0.1;
 
     const mesh = dropletsRef.current;
-    if (mesh) {
-      for (let i = 0; i < count; i += 1) {
+    if (mesh && shouldStepDroplets) {
+      const dt = Math.min(dropletAccumRef.current, 0.12);
+      dropletAccumRef.current = 0;
+      mesh.count = activeDropletCount;
+      for (let i = 0; i < activeDropletCount; i += 1) {
         const d = droplets[i];
         if (!reducedMotion) {
           d.progress = (d.progress + dt * d.speed) % 1;
@@ -750,14 +759,20 @@ export const LivingTreesAndWind: React.FC<{
   calmMode: boolean;
   onSelectMemory?: (memoryId: string) => void;
 }> = ({ trees, reducedMotion, calmMode, onSelectMemory }) => {
-  const leafCount = calmMode ? 55 : 180;
+  const perf = usePerformanceProfile();
+  const baseLeafCount = calmMode ? 55 : 180;
+  const leafCount = Math.max(12, Math.round(baseLeafCount * perf.spec.particleDensityScale));
   const leafMeshRef = useRef<THREE.InstancedMesh>(null);
   const dummy = useMemo(() => new THREE.Object3D(), []);
   const trunkGeom = useMemo(() => createOrganicTrunkGeometry(), []);
+  const leafTickRef = useRef(0);
+  const leafAccumRef = useRef(0);
 
   useEffect(() => {
+    const mesh = leafMeshRef.current;
     return () => {
       trunkGeom.dispose();
+      mesh?.geometry.dispose();
     };
   }, [trunkGeom]);
 
@@ -783,19 +798,22 @@ export const LivingTreesAndWind: React.FC<{
   useEffect(() => {
     const mesh = leafMeshRef.current;
     if (!mesh) return;
+    mesh.count = leafCount;
     for (let i = 0; i < leafCount; i += 1) {
       mesh.setColorAt(i, leaves[i].color);
     }
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    return () => {
-      mesh.geometry.dispose();
-    };
   }, [leafCount, leaves]);
 
   useFrame(({ clock }, delta) => {
     const mesh = leafMeshRef.current;
     if (!mesh) return;
-    const dt = Math.min(delta, 0.05);
+    leafAccumRef.current += Math.min(delta, 0.05);
+    leafTickRef.current = (leafTickRef.current + 1) % perf.spec.animationTickDivisor;
+    if (leafTickRef.current !== 0 && clock.elapsedTime > 0.1) return;
+
+    const dt = Math.min(leafAccumRef.current, 0.12);
+    leafAccumRef.current = 0;
     const t = clock.getElapsedTime();
 
     for (let i = 0; i < leafCount; i += 1) {
@@ -820,8 +838,12 @@ export const LivingTreesAndWind: React.FC<{
     mesh.instanceMatrix.needsUpdate = true;
   });
 
-  const { isMobile } = useQualityTier();
-  const maxVeg = <T,>(arr: T[]): T[] => (isMobile ? arr.filter((_, idx) => idx % 2 === 0) : arr);
+  const vegDensity = perf.spec.propDensityScale;
+  const maxVeg = <T,>(arr: T[]): T[] => {
+    if (vegDensity >= 0.99) return arr;
+    const step = Math.max(1, Math.round(1 / Math.max(0.25, vegDensity)));
+    return arr.filter((_, idx) => idx % step === 0);
+  };
   const { bushes, flowers, rocks } = useMemo(() => generateStreetProps(), []);
   const vegetation = useMemo(
     () => ({
@@ -842,7 +864,7 @@ export const LivingTreesAndWind: React.FC<{
       })),
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [bushes, flowers, rocks, isMobile]
+    [bushes, flowers, rocks, vegDensity]
   );
 
   const proceduralTreesFallback = (
@@ -905,7 +927,7 @@ export const LivingTreesAndWind: React.FC<{
 
       <instancedMesh
         ref={leafMeshRef}
-        args={[undefined, undefined, leafCount]}
+        args={[undefined, undefined, 180]}
         raycast={NOOP_RAYCAST}
       >
         <boxGeometry args={[1, 1, 1]} />
@@ -2108,14 +2130,26 @@ export const WalkingCitizens: React.FC<{
   reducedMotion: boolean;
   onSelectMemory?: (memoryId: string) => void;
 }> = ({ buildings = [], customBridges = [], reducedMotion, onSelectMemory }) => {
+  const perf = usePerformanceProfile();
   const world = useMemo(
     () => buildWorldColliders({ buildings, customBridges, includeDoorways: true }),
     [buildings, customBridges]
   );
-  const actors = useMemo(
+  const allActors = useMemo(
     () => buildCitizenActors(buildings, customBridges, world),
     [buildings, customBridges, world]
   );
+  const actors = useMemo(
+    () => allActors.slice(0, Math.min(allActors.length, perf.spec.maxAnimatedRigs)),
+    [allActors, perf.spec.maxAnimatedRigs]
+  );
+  const actorTotalCycles = useMemo(
+    () =>
+      actors.map((a) => a.segments.reduce((acc, s) => acc + s.duration, 0) || 1),
+    [actors]
+  );
+  const citizenTickRef = useRef(0);
+  const citizenAccumRef = useRef(0);
   const rootRefs = useRef<Array<THREE.Group | null>>([]);
   const leftLegRefs = useRef<Array<THREE.Object3D | null>>([]);
   const rightLegRefs = useRef<Array<THREE.Object3D | null>>([]);
@@ -2132,7 +2166,11 @@ export const WalkingCitizens: React.FC<{
   }, [actors]);
 
   useFrame(({ clock }, delta) => {
-    const dt = Math.min(delta, 0.05);
+    citizenAccumRef.current += Math.min(delta, 0.05);
+    citizenTickRef.current = (citizenTickRef.current + 1) % perf.spec.animationTickDivisor;
+    if (citizenTickRef.current !== 0 && clock.elapsedTime > 0.1) return;
+    const dt = Math.min(citizenAccumRef.current, 0.12);
+    citizenAccumRef.current = 0;
     const now = clock.elapsedTime;
     const t = reducedMotion ? 2.5 : now;
 
@@ -2140,7 +2178,7 @@ export const WalkingCitizens: React.FC<{
       const grp = rootRefs.current[idx];
       if (!grp) return;
 
-      const totalCycle = actor.segments.reduce((acc, s) => acc + s.duration, 0);
+      const totalCycle = actorTotalCycles[idx];
       let cursor = ((t + actor.phaseOffset * totalCycle) % totalCycle + totalCycle) % totalCycle;
 
       let activeSeg = actor.segments[0];

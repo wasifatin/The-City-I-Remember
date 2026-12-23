@@ -1,6 +1,6 @@
 import React, { Component, Suspense, useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
-import { useGLTF } from '@react-three/drei';
+import { useCityGLTF as useGLTF } from '@/components/city/gltfLoader';
 import * as THREE from 'three';
 import { CAR_VARIANT_LABELS, type CarSpec } from '@/components/city/streetProps';
 import { getTrafficRoutes, sampleRoadY, spawnTrafficCars } from '@/components/city/roadNetwork';
@@ -18,6 +18,7 @@ import {
   resolveCarCapsuleAgainstWorld,
 } from '@/components/city/worldColliders';
 import type { SceneItemTransform } from '@/config/worldElementsRegistry';
+import { usePerformanceProfile } from '@/lib/performanceProfile';
 import type { CityBuilding } from '@/lib/api/types';
 
 const ROAD_Y = 0.305;
@@ -510,7 +511,11 @@ export const DrivableCarsLayer: React.FC<{
   isLight: boolean;
   sceneTransforms?: Record<string, SceneItemTransform>;
 }> = ({ parkedCars, buildings = [], includeTraffic = true, reducedMotion, isLight, sceneTransforms }) => {
+  const perf = usePerformanceProfile();
   const fallback = <ProceduralCarsFallback cars={parkedCars} />;
+  if (perf.spec.assetDetailLevel === 'procedural') {
+    return fallback;
+  }
   return (
     <CarErrorBoundary fallback={fallback}>
       <Suspense fallback={fallback}>

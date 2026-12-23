@@ -547,7 +547,7 @@ export const FloatingCityHud: React.FC = () => {
     <>
       {/* Sleek Single-Row Top Bar (never wraps into stacked rows or clips popovers; single DOM instance for Theme + Music) */}
       <header className="pointer-events-none fixed inset-x-0 top-0 z-32 flex flex-col gap-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-4 sm:pt-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-y-1.5 gap-x-2 md:flex-nowrap">
+        <div className="flex flex-wrap items-center justify-between gap-y-1.5 gap-x-2 lg:flex-nowrap">
           {/* Brand */}
           <button
             type="button"
@@ -555,21 +555,21 @@ export const FloatingCityHud: React.FC = () => {
               navigate('/');
               flyToOverview();
             }}
-            className="diary-card pointer-events-auto order-1 inline-flex h-10 shrink-0 items-center whitespace-nowrap rounded-full px-3 text-left transition hover:border-gold/45 xl:px-4"
+            className="diary-card pointer-events-auto order-1 inline-flex h-10 max-w-[46vw] shrink-0 items-center whitespace-nowrap rounded-full px-3 text-left transition hover:border-gold/45 sm:max-w-none xl:px-4"
           >
-            <span className="font-serif-editorial text-sm tracking-wide text-cream sm:text-base">
+            <span className="truncate font-serif-editorial text-sm tracking-wide text-cream sm:text-base">
               The City I Remember
             </span>
           </button>
 
-          {/* Theme + Music (pinned top-right on mobile; far right on desktop; single instance) */}
-          <div className="pointer-events-auto order-2 flex shrink-0 items-center gap-1 xl:gap-1.5 md:order-3">
+          {/* Theme + Music (pinned top-right on mobile/tablet; far right on desktop; single instance) */}
+          <div className="pointer-events-auto order-2 flex shrink-0 items-center gap-1 xl:gap-1.5 lg:order-3">
             {themeSwitcher}
             <MusicPlayerControl compact />
           </div>
 
-          {/* Primary Actions Strip (single horizontal row on desktop; full-width scrollable strip on mobile with portaled popovers) */}
-          <div className="pointer-events-auto order-3 flex w-full flex-nowrap items-center gap-1 overflow-x-auto pb-0.5 [mask-image:linear-gradient(to_right,black_92%,transparent_100%)] md:order-2 md:ml-auto md:w-auto md:overflow-visible md:pb-0 md:[mask-image:none] xl:gap-1.5 [&::-webkit-scrollbar]:hidden">
+          {/* Primary Actions Strip (single horizontal row on desktop; scrollable strip on mobile/tablet with portaled popovers) */}
+          <div className="pointer-events-auto order-3 flex w-full flex-nowrap items-center gap-1 overflow-x-auto pb-0.5 [mask-image:linear-gradient(to_right,black_92%,transparent_100%)] lg:order-2 lg:ml-auto lg:w-auto lg:overflow-visible lg:pb-0 lg:[mask-image:none] xl:gap-1.5 [&::-webkit-scrollbar]:hidden">
             {actionButtons}
           </div>
         </div>
@@ -805,7 +805,7 @@ export const FloatingCityHud: React.FC = () => {
         <div
           role="toolbar"
           aria-label="3D camera exploration controls"
-          className={`diary-card pointer-events-auto fixed bottom-4 right-3 z-20 items-center gap-0.5 rounded-full px-1.5 py-0.5 shadow-xl md:bottom-12 md:right-4 ${
+          className={`diary-card pointer-events-auto fixed bottom-[max(1rem,env(safe-area-inset-bottom))] right-3 z-20 max-w-[calc(100vw-1.5rem)] flex-wrap items-center justify-end gap-0.5 rounded-2xl px-1.5 py-0.5 shadow-xl sm:rounded-full md:bottom-4 lg:bottom-12 md:right-4 ${
             timeTravelLayerOn || activeDistrictId ? 'hidden md:flex' : 'flex'
           }`}
         >

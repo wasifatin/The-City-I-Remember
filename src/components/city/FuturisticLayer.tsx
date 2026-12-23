@@ -1,8 +1,9 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { CityBuilding } from '@/lib/api/types';
 import { pickMemoryOfTheDay, publicMemoryBuildings } from '@/lib/futureFx';
+import { usePerformanceProfile } from '@/lib/performanceProfile';
 
 interface FuturisticLayerProps {
   buildings: CityBuilding[];
@@ -78,14 +79,13 @@ const Beacons: React.FC<{ buildings: CityBuilding[]; reducedMotion: boolean; cal
       }),
     []
   );
+  useEffect(() => () => material.dispose(), [material]);
   const dummy = useMemo(() => new THREE.Object3D(), []);
 
-  useFrame((state) => {
+  useLayoutEffect(() => {
     const mesh = meshRef.current;
     const ring = ringRef.current;
     if (!mesh || !ring) return;
-    const t = reducedMotion ? 0 : state.clock.elapsedTime;
-    material.uniforms.uTime.value = t;
     beacons.forEach((b, i) => {
       const height = b.gold ? 22 : 14;
       dummy.position.set(b.x, 0.2 + height / 2, b.z);
@@ -94,7 +94,22 @@ const Beacons: React.FC<{ buildings: CityBuilding[]; reducedMotion: boolean; cal
       dummy.updateMatrix();
       mesh.setMatrixAt(i, dummy.matrix);
       mesh.setColorAt(i, b.gold ? GOLD : CYAN);
+      ring.setColorAt(i, b.gold ? GOLD : CYAN);
+    });
+    mesh.count = beacons.length;
+    ring.count = beacons.length;
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    if (ring.instanceColor) ring.instanceColor.needsUpdate = true;
+    mesh.computeBoundingSphere();
+  }, [beacons, dummy]);
 
+  useFrame((state) => {
+    const ring = ringRef.current;
+    if (!ring) return;
+    const t = reducedMotion ? 0 : state.clock.elapsedTime;
+    material.uniforms.uTime.value = t;
+    beacons.forEach((b, i) => {
       const pulse = calmMode ? 0.6 : (t * 0.8 + b.phase) % 1;
       const s = 0.9 + pulse * 2.6;
       dummy.position.set(b.x, 0.12, b.z);
@@ -102,14 +117,8 @@ const Beacons: React.FC<{ buildings: CityBuilding[]; reducedMotion: boolean; cal
       dummy.scale.set(s, s, 1);
       dummy.updateMatrix();
       ring.setMatrixAt(i, dummy.matrix);
-      ring.setColorAt(i, b.gold ? GOLD : CYAN);
     });
-    mesh.count = beacons.length;
-    ring.count = beacons.length;
-    mesh.instanceMatrix.needsUpdate = true;
     ring.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    if (ring.instanceColor) ring.instanceColor.needsUpdate = true;
   });
 
   if (beacons.length === 0) return null;
@@ -139,10 +148,16 @@ const Beacons: React.FC<{ buildings: CityBuilding[]; reducedMotion: boolean; cal
 /* ------------------------------------------------------------------ */
 const TRAIL = 5;
 
-const Drones: React.FC<{ reducedMotion: boolean }> = ({ reducedMotion }) => {
+const Drones: React.FC<{ reducedMotion: boolean; maxDrones: number; tickDivisor: number }> = ({
+  reducedMotion,
+  maxDrones,
+  tickDivisor,
+}) => {
   const bodyRef = useRef<THREE.InstancedMesh>(null);
   const trailRef = useRef<THREE.InstancedMesh>(null);
   const dummy = useMemo(() => new THREE.Object3D(), []);
+  const frameStepRef = useRef(0);
+  const activeCount = Math.min(DRONE_COUNT, Math.max(0, maxDrones));
   const routes = useMemo(
     () =>
       Array.from({ length: DRONE_COUNT }, (_, i) => {
@@ -177,35 +192,53 @@ const Drones: React.FC<{ reducedMotion: boolean }> = ({ reducedMotion }) => {
   const v = useMemo(() => new THREE.Vector3(), []);
   const tint = useMemo(() => new THREE.Color(), []);
 
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    const trail = trailRef.current;
+    if (!body || !trail) return;
+    for (let i = 0; i < activeCount; i++) {
+      const d = routes[i];
+      tint.set(d.warm ? '#FFC46B' : '#7BEAFF');
+      body.setColorAt(i, tint);
+      for (let k = 0; k < TRAIL; k++) {
+        trail.setColorAt(i * TRAIL + k, tint);
+      }
+    }
+    body.count = activeCount;
+    trail.count = activeCount * TRAIL;
+    if (body.instanceColor) body.instanceColor.needsUpdate = true;
+    if (trail.instanceColor) trail.instanceColor.needsUpdate = true;
+  }, [activeCount, routes, tint]);
+
   useFrame((state) => {
+    if (activeCount <= 0) return;
+    frameStepRef.current = (frameStepRef.current + 1) % Math.max(1, tickDivisor);
+    if (frameStepRef.current !== 0 && state.clock.elapsedTime > 0.1) return;
+
     const body = bodyRef.current;
     const trail = trailRef.current;
     if (!body || !trail) return;
     const t = reducedMotion ? 0 : state.clock.elapsedTime;
-    routes.forEach((d, i) => {
+    for (let i = 0; i < activeCount; i++) {
       pos(i, t, v);
       dummy.position.copy(v);
       dummy.scale.setScalar(1);
       dummy.rotation.set(0, 0, 0);
       dummy.updateMatrix();
       body.setMatrixAt(i, dummy.matrix);
-      tint.set(d.warm ? '#FFC46B' : '#7BEAFF');
-      body.setColorAt(i, tint);
       for (let k = 0; k < TRAIL; k++) {
         pos(i, t - (k + 1) * 1.1, v);
         dummy.position.copy(v);
         dummy.scale.setScalar(0.75 - k * 0.13);
         dummy.updateMatrix();
-        const idx = i * TRAIL + k;
-        trail.setMatrixAt(idx, dummy.matrix);
-        trail.setColorAt(idx, tint);
+        trail.setMatrixAt(i * TRAIL + k, dummy.matrix);
       }
-    });
+    }
     body.instanceMatrix.needsUpdate = true;
     trail.instanceMatrix.needsUpdate = true;
-    if (body.instanceColor) body.instanceColor.needsUpdate = true;
-    if (trail.instanceColor) trail.instanceColor.needsUpdate = true;
   });
+
+  if (activeCount <= 0) return null;
 
   return (
     <group>
@@ -224,9 +257,14 @@ const Drones: React.FC<{ reducedMotion: boolean }> = ({ reducedMotion }) => {
 /* ------------------------------------------------------------------ */
 /* Data motes: drifting light particles + a slow radar pulse           */
 /* ------------------------------------------------------------------ */
-const Motes: React.FC<{ reducedMotion: boolean; calmMode: boolean }> = ({ reducedMotion, calmMode }) => {
+const Motes: React.FC<{
+  reducedMotion: boolean;
+  calmMode: boolean;
+  densityScale: number;
+}> = ({ reducedMotion, calmMode, densityScale }) => {
   const ref = useRef<THREE.Points>(null);
   const ringRef = useRef<THREE.Mesh>(null);
+  const activeMotes = Math.max(24, Math.round(MOTE_COUNT * densityScale));
   const data = useMemo(() => {
     const p = new Float32Array(MOTE_COUNT * 3);
     const s = new Float32Array(MOTE_COUNT);
@@ -239,11 +277,15 @@ const Motes: React.FC<{ reducedMotion: boolean; calmMode: boolean }> = ({ reduce
     return { p, s };
   }, []);
 
+  useLayoutEffect(() => {
+    ref.current?.geometry.setDrawRange(0, activeMotes);
+  }, [activeMotes]);
+
   useFrame((state, delta) => {
     const pts = ref.current;
     if (pts && !reducedMotion && !calmMode) {
       const arr = (pts.geometry.attributes.position as THREE.BufferAttribute).array as Float32Array;
-      for (let i = 0; i < MOTE_COUNT; i++) {
+      for (let i = 0; i < activeMotes; i++) {
         arr[i * 3 + 1] += delta * (0.25 + data.s[i] * 0.4);
         arr[i * 3] += Math.sin(state.clock.elapsedTime * 0.3 + i) * delta * 0.15;
         if (arr[i * 3 + 1] > 18) arr[i * 3 + 1] = 0;
@@ -297,11 +339,24 @@ export const FuturisticLayer: React.FC<FuturisticLayerProps> = ({
   calmMode,
   isLight,
 }) => {
+  const perf = usePerformanceProfile();
   return (
     <group visible>
       <Beacons buildings={buildings} reducedMotion={reducedMotion} calmMode={calmMode} />
-      {!isLight && <Drones reducedMotion={reducedMotion} />}
-      {!isLight && <Motes reducedMotion={reducedMotion} calmMode={calmMode} />}
+      {!isLight && perf.spec.enableFuturisticDrones && (
+        <Drones
+          reducedMotion={reducedMotion}
+          maxDrones={perf.spec.maxFuturisticDrones}
+          tickDivisor={perf.spec.animationTickDivisor}
+        />
+      )}
+      {!isLight && perf.activeProfile !== 'fallback' && (
+        <Motes
+          reducedMotion={reducedMotion}
+          calmMode={calmMode}
+          densityScale={perf.spec.particleDensityScale}
+        />
+      )}
     </group>
   );
 };

@@ -3,7 +3,7 @@ import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import { CityHtml as Html } from '@/components/city/CityHtml';
 import * as THREE from 'three';
 import { DISTRICT_FOOTPRINTS } from '@/config/cityDistricts';
-import { createCityTextureSet } from '@/components/city/cityTextures';
+import { acquireSharedCityTextureSet } from '@/components/city/cityTextures';
 import { usePbrMaterial } from '@/components/city/pbrMaterials';
 import { TexturedPlotIslandMesh } from '@/components/city/TexturedPlotAndBridge';
 import { resolveSceneItemTransform, type SceneItemTransform } from '@/config/worldElementsRegistry';
@@ -55,8 +55,9 @@ export const MemoryTreeGrove: React.FC<MemoryTreeGroveProps> = ({
 }) => {
   const isLight = themeMode === 'light';
   const groveFp = DISTRICT_FOOTPRINTS.grove;
-  const textures = useMemo(() => createCityTextureSet(), []);
-  useEffect(() => () => textures?.dispose(), [textures]);
+  const texLease = useMemo(() => acquireSharedCityTextureSet(), []);
+  const textures = texLease.textures;
+  useEffect(() => () => texLease.release(), [texLease]);
 
   const pbrMasonryMat = usePbrMaterial('tex-brick', {
     color: isLight ? '#8E9CA8' : '#657380',
@@ -95,10 +96,14 @@ export const MemoryTreeGrove: React.FC<MemoryTreeGroveProps> = ({
   });
 
   const leavesRef = useRef<THREE.InstancedMesh>(null);
+  const foliageRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const branchCrownRefs = useRef<Array<THREE.Mesh | null>>([]);
   const fruitRef = useRef<THREE.Group>(null);
   const treeGroupRef = useRef<THREE.Group>(null);
   const [hoveredLeafIdx, setHoveredLeafIdx] = useState<number | null>(null);
-  const [growProgress, setGrowProgress] = useState(() => (reducedMotion ? 1 : 0.2));
+  const growProgressRef = useRef(reducedMotion ? 1 : 0.25);
+  const leafDummy = useMemo(() => new THREE.Object3D(), []);
+  const leafColorScratch = useMemo(() => new THREE.Color(), []);
 
   // Filter tree memories respecting strict privacy & anonymity rules:
   // - If owner: show owner's own memories (or demo showcase from featured if user has none yet)
@@ -179,34 +184,39 @@ export const MemoryTreeGrove: React.FC<MemoryTreeGroveProps> = ({
   }, [treeMemories, userId]);
 
   useEffect(() => {
-    setGrowProgress(reducedMotion ? 1 : 0.25);
+    growProgressRef.current = reducedMotion ? 1 : 0.25;
   }, [treeMemories.length, reducedMotion]);
 
-  // Apply instanced matrices & leaf colors
-  useEffect(() => {
-    if (!leavesRef.current) return;
-    const dummy = new THREE.Object3D();
-    const color = new THREE.Color();
-
+  const applyLeafTransforms = (progress: number) => {
+    foliageRefs.current.forEach((m) => m?.scale.setScalar(progress));
+    branchCrownRefs.current.forEach((m) => m?.scale.setScalar(progress));
+    const mesh = leavesRef.current;
+    if (!mesh) return;
     treeLayout.leaves.forEach((leaf, idx) => {
-      const s = leaf.scale * growProgress;
-      dummy.position.set(leaf.pos[0], leaf.pos[1], leaf.pos[2]);
-      dummy.scale.set(s, s * 1.25, s);
-      dummy.updateMatrix();
-      leavesRef.current?.setMatrixAt(idx, dummy.matrix);
+      const s = leaf.scale * progress;
+      leafDummy.position.set(leaf.pos[0], leaf.pos[1], leaf.pos[2]);
+      leafDummy.scale.set(s, s * 1.25, s);
+      leafDummy.updateMatrix();
+      mesh.setMatrixAt(idx, leafDummy.matrix);
 
-      color.set(hoveredLeafIdx === idx ? '#FFF2CE' : leaf.color);
-      leavesRef.current?.setColorAt(idx, color);
+      leafColorScratch.set(hoveredLeafIdx === idx ? '#FFF2CE' : leaf.color);
+      mesh.setColorAt(idx, leafColorScratch);
     });
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.computeBoundingSphere();
+  };
 
-    leavesRef.current.instanceMatrix.needsUpdate = true;
-    if (leavesRef.current.instanceColor) leavesRef.current.instanceColor.needsUpdate = true;
-    leavesRef.current.computeBoundingSphere();
-  }, [treeLayout.leaves, growProgress, hoveredLeafIdx]);
+  // Apply instanced matrices & leaf colors cleanly without React state churn
+  useEffect(() => {
+    applyLeafTransforms(growProgressRef.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [treeLayout.leaves, hoveredLeafIdx]);
 
   useFrame((state, delta) => {
-    if (growProgress < 1) {
-      setGrowProgress((p) => (reducedMotion ? 1 : Math.min(1, p + delta * 0.7)));
+    if (growProgressRef.current < 1) {
+      growProgressRef.current = reducedMotion ? 1 : Math.min(1, growProgressRef.current + delta * 0.7);
+      applyLeafTransforms(growProgressRef.current);
     }
     if (walkingTree && treeGroupRef.current && !reducedMotion) {
       treeGroupRef.current.rotation.y += delta * 0.28;
@@ -318,9 +328,12 @@ export const MemoryTreeGrove: React.FC<MemoryTreeGroveProps> = ({
         ].map(([cx, cy, cz, r, col, em, ei], idx) => (
           <mesh
             key={idx}
+            ref={(el) => {
+              foliageRefs.current[idx] = el;
+            }}
             position={[Number(cx), Number(cy), Number(cz)]}
             rotation={[idx * 0.4, idx * 0.7, idx * 0.2]}
-            scale={[growProgress, growProgress, growProgress]}
+            scale={reducedMotion ? 1 : 0.25}
             castShadow
           >
             <dodecahedronGeometry args={[Number(r), 1]} />
@@ -334,7 +347,7 @@ export const MemoryTreeGrove: React.FC<MemoryTreeGroveProps> = ({
         ))}
 
         {/* Procedural Chapter Branches */}
-        {treeLayout.branches.map((br) => (
+        {treeLayout.branches.map((br, idx) => (
           <group key={br.label}>
             <mesh
               position={[br.endX * 0.45, br.height - 0.1, br.endZ * 0.45]}
@@ -343,7 +356,13 @@ export const MemoryTreeGrove: React.FC<MemoryTreeGroveProps> = ({
               <cylinderGeometry args={[0.06, 0.11, br.reach * 0.95, 10]} />
               <meshStandardMaterial color="#584334" />
             </mesh>
-            <mesh position={[br.endX, br.endY, br.endZ]} scale={growProgress}>
+            <mesh
+              ref={(el) => {
+                branchCrownRefs.current[idx] = el;
+              }}
+              position={[br.endX, br.endY, br.endZ]}
+              scale={reducedMotion ? 1 : 0.25}
+            >
               <sphereGeometry args={[0.58, 14, 10]} />
               <meshStandardMaterial color="#E69AB3" emissive="#8B455F" emissiveIntensity={0.18} roughness={0.85} />
             </mesh>

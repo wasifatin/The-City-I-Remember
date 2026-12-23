@@ -1,6 +1,7 @@
 import React, { Component, Suspense, useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
-import { useGLTF } from '@react-three/drei';
+import { useCityGLTF as useGLTF, useClonedGltfScene } from '@/components/city/gltfLoader';
+import { usePerformanceProfile } from '@/lib/performanceProfile';
 import * as THREE from 'three';
 import {
   buildCitizenRigTemplate,
@@ -339,6 +340,21 @@ const TreesBatchInner: React.FC<{
   );
 };
 
+const ProceduralFallbackGate: React.FC<{
+  fallback: React.ReactNode;
+  children: React.ReactNode;
+}> = ({ fallback, children }) => {
+  const perf = usePerformanceProfile();
+  if (perf.spec.assetDetailLevel === 'procedural') {
+    return <>{fallback}</>;
+  }
+  return (
+    <AssetErrorBoundary fallback={fallback}>
+      <Suspense fallback={fallback}>{children}</Suspense>
+    </AssetErrorBoundary>
+  );
+};
+
 export const UploadedTreesBatch: React.FC<{
   trees: UploadedTreePlacement[];
   reducedMotion: boolean;
@@ -346,11 +362,9 @@ export const UploadedTreesBatch: React.FC<{
   onSelectMemory?: (memoryId: string) => void;
   fallback: React.ReactNode;
 }> = ({ fallback, ...rest }) => (
-  <AssetErrorBoundary fallback={fallback}>
-    <Suspense fallback={fallback}>
-      <TreesBatchInner {...rest} />
-    </Suspense>
-  </AssetErrorBoundary>
+  <ProceduralFallbackGate fallback={fallback}>
+    <TreesBatchInner {...rest} />
+  </ProceduralFallbackGate>
 );
 
 const SingleTreeInner: React.FC<{ species: 0 | 1 | 2 }> = ({ species }) => {
@@ -1243,11 +1257,9 @@ const FountainInner: React.FC = () => {
 };
 
 export const UploadedFountainModel: React.FC<{ fallback: React.ReactNode }> = ({ fallback }) => (
-  <AssetErrorBoundary fallback={fallback}>
-    <Suspense fallback={fallback}>
-      <FountainInner />
-    </Suspense>
-  </AssetErrorBoundary>
+  <ProceduralFallbackGate fallback={fallback}>
+    <FountainInner />
+  </ProceduralFallbackGate>
 );
 
 // ---------------------------------------------------------------------------
@@ -1255,8 +1267,7 @@ export const UploadedFountainModel: React.FC<{ fallback: React.ReactNode }> = ({
 // ---------------------------------------------------------------------------
 const StatueDreamInner: React.FC = () => {
   const gltf = useGLTF(STATUE_DREAM_URL);
-  const clone = useMemo(() => {
-    const c = gltf.scene.clone(true);
+  const clone = useClonedGltfScene(gltf, (c) => {
     c.traverse((o) => {
       const m = o as THREE.Mesh;
       if (!m.isMesh) return;
@@ -1264,14 +1275,23 @@ const StatueDreamInner: React.FC = () => {
       m.castShadow = idxCount > 500;
       m.receiveShadow = true;
       m.raycast = NOOP_RAYCAST;
-      const mat = (Array.isArray(m.material) ? m.material[0] : m.material) as THREE.MeshStandardMaterial;
-      if (mat) {
-        mat.envMapIntensity = 0.78;
-        mat.needsUpdate = true;
+      const cloneMat = (mat: THREE.Material) => {
+        const next = mat.clone();
+        if ('envMapIntensity' in next) {
+          (next as THREE.MeshStandardMaterial).envMapIntensity = 0.78;
+        }
+        next.needsUpdate = true;
+        return next;
+      };
+      if (Array.isArray(m.material)) {
+        m.material = m.material.map(cloneMat);
+        m.userData.ownsClonedMaterial = true;
+      } else if (m.material) {
+        m.material = cloneMat(m.material);
+        m.userData.ownsClonedMaterial = true;
       }
     });
-    return c;
-  }, [gltf.scene]);
+  });
   return <primitive object={clone} />;
 };
 
@@ -1826,11 +1846,9 @@ export const UploadedGardenChairTableBatch: React.FC<{
   items: GardenChairTableItem[];
   fallback: React.ReactNode;
 }> = ({ fallback, ...rest }) => (
-  <AssetErrorBoundary fallback={fallback}>
-    <Suspense fallback={fallback}>
-      <GardenChairTableBatchInner {...rest} />
-    </Suspense>
-  </AssetErrorBoundary>
+  <ProceduralFallbackGate fallback={fallback}>
+    <GardenChairTableBatchInner {...rest} />
+  </ProceduralFallbackGate>
 );
 
 // ---------------------------------------------------------------------------
@@ -1927,11 +1945,9 @@ const WoodenBoatInner: React.FC = () => {
 };
 
 export const UploadedWoodenBoatModel: React.FC<{ fallback: React.ReactNode }> = ({ fallback }) => (
-  <AssetErrorBoundary fallback={fallback}>
-    <Suspense fallback={fallback}>
-      <WoodenBoatInner />
-    </Suspense>
-  </AssetErrorBoundary>
+  <ProceduralFallbackGate fallback={fallback}>
+    <WoodenBoatInner />
+  </ProceduralFallbackGate>
 );
 
 // ---------------------------------------------------------------------------
@@ -2339,11 +2355,9 @@ const PlaysetInner: React.FC = () => {
 };
 
 export const UploadedPlaysetModel: React.FC<{ fallback: React.ReactNode }> = ({ fallback }) => (
-  <AssetErrorBoundary fallback={fallback}>
-    <Suspense fallback={fallback}>
-      <PlaysetInner />
-    </Suspense>
-  </AssetErrorBoundary>
+  <ProceduralFallbackGate fallback={fallback}>
+    <PlaysetInner />
+  </ProceduralFallbackGate>
 );
 
 // ---------------------------------------------------------------------------
@@ -2912,11 +2926,9 @@ export const UploadedMoscowLampsBatch: React.FC<{
   onSelectMemory?: (memoryId: string) => void;
   fallback: React.ReactNode;
 }> = ({ fallback, ...rest }) => (
-  <AssetErrorBoundary fallback={fallback}>
-    <Suspense fallback={fallback}>
-      <MoscowLampsBatchInner {...rest} />
-    </Suspense>
-  </AssetErrorBoundary>
+  <ProceduralFallbackGate fallback={fallback}>
+    <MoscowLampsBatchInner {...rest} />
+  </ProceduralFallbackGate>
 );
 
 // ---------------------------------------------------------------------------

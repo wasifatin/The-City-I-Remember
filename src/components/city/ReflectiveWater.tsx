@@ -3,6 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { MeshReflectorMaterial } from '@react-three/drei';
 import * as THREE from 'three';
 import { loadPbrMapSet } from '@/components/city/pbrMaterials';
+import { usePerformanceProfile } from '@/lib/performanceProfile';
 import { useQualityTier } from '@/lib/qualityTier';
 
 interface ReflectiveWaterProps {
@@ -82,19 +83,27 @@ export const ReflectiveWater: React.FC<ReflectiveWaterProps> = ({
 }) => {
   const { gl } = useThree();
   const { tier } = useQualityTier();
+  const perf = usePerformanceProfile();
+  const waterMode = perf.spec.waterMode;
   const [waterNormalMap, setWaterNormalMap] = useState<THREE.Texture | null>(null);
   const materialRef = useRef<THREE.ShaderMaterial>(null);
   const isLight = themeMode === 'light';
 
   useEffect(() => {
+    if (waterMode !== 'shader') {
+      setWaterNormalMap(null);
+      return;
+    }
     let alive = true;
-    void loadPbrMapSet(gl, 'tex-water-normal', [8, 8]).then((set) => {
+    void loadPbrMapSet(gl, 'tex-water-normal', [8, 8], {
+      prefer1k: perf.spec.prefer1kTextures,
+    }).then((set) => {
       if (alive) setWaterNormalMap(set?.normal ?? null);
     });
     return () => {
       alive = false;
     };
-  }, [gl]);
+  }, [gl, waterMode, perf.spec.prefer1kTextures]);
 
   const defaultNormal = useMemo(() => {
     const tex = new THREE.DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1);
@@ -157,7 +166,20 @@ export const ReflectiveWater: React.FC<ReflectiveWaterProps> = ({
     materialRef.current.uniforms.uHasNormalMap.value = waterNormalMap ? 1 : 0;
   });
 
-  if (tier === 'realistic' && planarReflections && waterNormalMap) {
+  if (waterMode === 'flat') {
+    return (
+      <mesh position={[0, -0.05, 2]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow={false}>
+        <planeGeometry args={[170, 170, 1, 1]} />
+        <meshStandardMaterial
+          color={isLight ? '#4A9FC4' : '#0E2030'}
+          roughness={0.32}
+          metalness={0.28}
+        />
+      </mesh>
+    );
+  }
+
+  if (tier === 'realistic' && planarReflections && waterNormalMap && perf.activeProfile === 'high') {
     return (
       <RealisticPlanarWater
         isLight={isLight}
@@ -168,9 +190,11 @@ export const ReflectiveWater: React.FC<ReflectiveWaterProps> = ({
     );
   }
 
+  const waterSegments = waterMode === 'lite' ? 14 : perf.activeProfile === 'balanced' ? 24 : 32;
+
   return (
-    <mesh position={[0, -0.05, 2]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
-      <planeGeometry args={[170, 170, 32, 32]} />
+    <mesh position={[0, -0.05, 2]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow={perf.spec.shadows}>
+      <planeGeometry args={[170, 170, waterSegments, waterSegments]} />
       <shaderMaterial
         ref={materialRef}
         uniforms={uniforms}

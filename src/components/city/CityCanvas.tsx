@@ -29,6 +29,12 @@ import { StreetDetails } from '@/components/city/StreetDetails';
 import { DrivableCarsLayer } from '@/components/city/DrivableCarsLayer';
 import { buildWalkArea } from '@/components/city/walkableMap';
 import { useWalkMode } from '@/lib/walkMode';
+import {
+  AdaptivePerformanceGovernor,
+} from '@/components/city/AdaptivePerformanceGovernor';
+import { usePerformanceProfile } from '@/lib/performanceProfile';
+import { ToneMapping } from '@react-three/postprocessing';
+import { ToneMappingMode } from 'postprocessing';
 import { useQualityTier } from '@/lib/qualityTier';
 import {
   emitCameraHeading,
@@ -52,50 +58,6 @@ const CAM_FWD = new THREE.Vector3();
 const CAM_RIGHT = new THREE.Vector3();
 const CAM_MOVE = new THREE.Vector3();
 const CAM_OFFSET = new THREE.Vector3();
-
-const AdaptiveDprController: React.FC<{ minDpr: number; maxDpr: number; active: boolean }> = ({
-  minDpr,
-  maxDpr,
-  active,
-}) => {
-  const { gl } = useThree();
-  const emaDeltaRef = useRef(0.016);
-  const accumRef = useRef(0);
-  const curDprRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    const base = typeof window !== 'undefined' ? Math.max(minDpr, Math.min(window.devicePixelRatio || 1, maxDpr)) : maxDpr;
-    curDprRef.current = base;
-    gl.setPixelRatio(base);
-  }, [gl, minDpr, maxDpr]);
-
-  useFrame((_, delta) => {
-    if (!active) return;
-    const clamped = Math.min(delta, 0.1);
-    emaDeltaRef.current = emaDeltaRef.current * 0.9 + clamped * 0.1;
-    accumRef.current += delta;
-    if (accumRef.current < 1.2) return;
-    accumRef.current = 0;
-
-    const ceiling = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, maxDpr) : maxDpr;
-    const cur = curDprRef.current ?? ceiling;
-    if (emaDeltaRef.current > 0.032 && cur > minDpr) {
-      const next = Math.max(minDpr, Math.round((cur - 0.15) * 20) / 20);
-      if (next !== cur) {
-        curDprRef.current = next;
-        gl.setPixelRatio(next);
-      }
-    } else if (emaDeltaRef.current < 0.016 && cur < ceiling) {
-      const next = Math.min(ceiling, Math.round((cur + 0.1) * 20) / 20);
-      if (next !== cur) {
-        curDprRef.current = next;
-        gl.setPixelRatio(next);
-      }
-    }
-  });
-
-  return null;
-};
 
 const MapDropProjector: React.FC<{
   projectorRef: React.MutableRefObject<
@@ -193,10 +155,10 @@ const CameraRig: React.FC<CameraRigProps> = ({
   useEffect(() => {
     const ortho = camera as THREE.OrthographicCamera;
     if (!enteredCity) {
-      ortho.zoom = Math.max(9.2, Math.round(resetZoomRef.current * 0.78 * 10) / 10);
+      ortho.zoom = Math.max(4.8, Math.round(resetZoom * 0.82 * 10) / 10);
       ortho.updateProjectionMatrix();
     }
-  }, [camera, enteredCity]);
+  }, [camera, enteredCity, resetZoom]);
 
   // Smooth keyboard 3D navigation: WASD/Arrow pan, Q/E rotate, +/- zoom, R reset
   useEffect(() => {
@@ -213,7 +175,7 @@ const CameraRig: React.FC<CameraRigProps> = ({
         ortho.updateProjectionMatrix();
       } else if (k === '-' && controlsRef.current) {
         const ortho = camera as THREE.OrthographicCamera;
-        ortho.zoom = Math.max(8.5, ortho.zoom * 0.85);
+        ortho.zoom = Math.max(4.5, ortho.zoom * 0.85);
         ortho.updateProjectionMatrix();
       } else if ((k === 'r' || k === '0') && controlsRef.current) {
         const c = controlsRef.current;
@@ -352,7 +314,7 @@ const CameraRig: React.FC<CameraRigProps> = ({
       }
     } else if (adjustCommand.type === 'zoom') {
       stopProgrammaticCamera();
-      const targetZoom = THREE.MathUtils.clamp(ortho.zoom * adjustCommand.factor, 8.5, 96);
+      const targetZoom = THREE.MathUtils.clamp(ortho.zoom * adjustCommand.factor, 4.5, 96);
       if (reducedMotion) {
         ortho.zoom = targetZoom;
         ortho.updateProjectionMatrix();
@@ -543,7 +505,7 @@ const CameraRig: React.FC<CameraRigProps> = ({
       enableRotate
       maxPolarAngle={Math.PI / 2.04}
       minPolarAngle={0.22}
-      minZoom={8.5}
+      minZoom={4.5}
       maxZoom={96}
       rotateSpeed={0.72}
       panSpeed={0.95}
@@ -660,8 +622,6 @@ export const CityCanvas: React.FC = () => {
       ? { w: window.innerWidth, h: window.innerHeight }
       : { w: 1280, h: 720 }
   );
-  const isNarrowMobile = viewport.w < 640;
-  const isTablet = viewport.w >= 640 && viewport.w < 1024;
   const isMobileViewport = viewport.w < 768 || (viewport.h < 500 && viewport.w < 960);
 
   // Pace secondary ambient hydration cleanly once the user enters the city so Entrance boot/reload is instant
@@ -712,13 +672,12 @@ export const CityCanvas: React.FC = () => {
   const { neon: neonFx } = useFutureFx();
   const { active: walkActive } = useWalkMode();
   const { tier: qualityTierValue } = useQualityTier();
+  const perf = usePerformanceProfile();
   const envState = useEnvironmentStore();
   const isRealistic = qualityTierValue === 'realistic';
-  const highFxEnabled = isRealistic && !autoLowFpsDisabled && !isMobileViewport;
-  const minDpr = isMobileViewport ? 1.2 : 0.9;
-  const maxDpr = isMobileViewport ? 1.55 : isRealistic ? 1.65 : 1.3;
-  const [shadowEnabled] = useState(() => !isMobileViewport);
-  const [fixedShadowMapSize] = useState(() => (isMobileViewport ? 768 : 1024));
+  const highFxEnabled = perf.spec.postProcessing && !autoLowFpsDisabled;
+  const shadowEnabled = perf.spec.shadows;
+  const fixedShadowMapSize = perf.spec.shadowMapSize;
   const isRainyWeather = weatherLayerOn && computedWeather.preset.particleKind === 'rain';
   const activeEnvPresetId = resolveEnvironmentPresetId(
     envState.selection,
@@ -766,15 +725,12 @@ export const CityCanvas: React.FC = () => {
     () => (user ? [starterPlot.centerX, 0, starterPlot.centerZ] : [0, 0, 2]),
     [user, starterPlot.centerX, starterPlot.centerZ]
   );
-  const resetZoom = user
-    ? isNarrowMobile
-      ? 16
-      : 22
-    : isNarrowMobile
-      ? 11.4
-      : isTablet
-        ? 14.5
-        : 17.5;
+  // Continuously adapt orthographic zoom to viewport width, height, and aspect ratio
+  // so mobile portrait, tablet, laptop, desktop, and ultrawide frame the entire city cleanly.
+  const targetSpanW = user ? 34 : 74;
+  const targetSpanH = user ? 28 : 44;
+  const fitZoom = Math.min(viewport.w / targetSpanW, viewport.h / targetSpanH);
+  const resetZoom = Number(Math.max(5.2, Math.min(user ? 28 : 22, fitZoom)).toFixed(2));
 
   return (
     <div
@@ -817,14 +773,14 @@ export const CityCanvas: React.FC = () => {
       )}
       <Canvas
         orthographic
-        shadows={shadowEnabled}
+        shadows={shadowEnabled ? { type: THREE.PCFShadowMap } : false}
         frameloop={tabHidden || listViewOpen || authModalOpen || route !== '/' ? 'demand' : 'always'}
-        dpr={[minDpr, maxDpr]}
+        dpr={perf.currentDpr}
         gl={{
           powerPreference: 'high-performance',
-          antialias: !isMobileViewport,
+          antialias: perf.spec.antialias,
           alpha: false,
-          preserveDrawingBuffer: true,
+          preserveDrawingBuffer: false,
           toneMapping: THREE.ACESFilmicToneMapping,
         }}
         onCreated={({ gl }) => {
@@ -842,7 +798,7 @@ export const CityCanvas: React.FC = () => {
         }}
         camera={{
           position: [36, 30, 36],
-          zoom: Math.max(9.5, Math.round(resetZoom * 0.8 * 10) / 10),
+          zoom: Math.max(4.8, Math.round(resetZoom * 0.82 * 10) / 10),
           near: 0.1,
           far: 260,
         }}
@@ -853,10 +809,9 @@ export const CityCanvas: React.FC = () => {
           }
         }}
       >
-        <AdaptiveDprController
-          minDpr={minDpr}
-          maxDpr={maxDpr}
+        <AdaptivePerformanceGovernor
           active={!tabHidden && !listViewOpen && !authModalOpen && route === '/'}
+          onFallbackLowFps={reportLowFpsFallback}
         />
         <MapDropProjector projectorRef={projectDropPointRef} />
         <ProceduralEnvironment
@@ -1105,6 +1060,7 @@ export const CityCanvas: React.FC = () => {
                   mipmapBlur
                 />
                 <Vignette eskil={false} offset={0.28} darkness={themeMode === 'light' ? 0.3 : 0.65} />
+                <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
               </EffectComposer>
             )}
           </>

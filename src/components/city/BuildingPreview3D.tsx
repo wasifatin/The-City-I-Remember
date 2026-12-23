@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { createBuildingBlueprints } from '@/components/city/buildingBlueprints';
-import { createCityTextureSet } from '@/components/city/cityTextures';
+import { acquireSharedBuildingBlueprints } from '@/components/city/buildingBlueprints';
+import { acquireSharedCityTextureSet } from '@/components/city/cityTextures';
 import { useCity } from '@/context/CityContext';
 import { useReducedMotionPreference } from '@/hooks/useReducedMotionPreference';
 import type { BuildingType } from '@/lib/api/types';
@@ -13,20 +13,18 @@ const RotatingBlueprintModel: React.FC<{
   isLight: boolean;
 }> = ({ buildingType, reducedMotion, isLight }) => {
   const groupRef = useRef<THREE.Group>(null);
-  const blueprints = useMemo(() => createBuildingBlueprints(), []);
-  const textures = useMemo(() => createCityTextureSet(), []);
+  const bpLease = useMemo(() => acquireSharedBuildingBlueprints(), []);
+  const texLease = useMemo(() => acquireSharedCityTextureSet(), []);
+  const blueprints = bpLease.blueprints;
+  const textures = texLease.textures;
   const bp = blueprints[buildingType];
 
   useEffect(() => {
     return () => {
-      textures?.dispose();
-      Object.values(blueprints).forEach((item) => {
-        item.walls.dispose();
-        item.roof.dispose();
-        item.windows.dispose();
-      });
+      texLease.release();
+      bpLease.release();
     };
-  }, [blueprints, textures]);
+  }, [bpLease, texLease]);
 
   useFrame((_, delta) => {
     if (!groupRef.current || reducedMotion) return;

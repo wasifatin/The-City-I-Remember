@@ -5,6 +5,7 @@ import { DrivableCarsLayer } from '@/components/city/DrivableCarsLayer';
 import { RealModel, type RealModelInstance } from '@/components/city/RealModel';
 import { UploadedGardenChairTableBatch } from '@/components/city/UploadedCityAssets';
 import { resolveSceneItemTransform, type SceneItemTransform } from '@/config/worldElementsRegistry';
+import { usePerformanceProfile } from '@/lib/performanceProfile';
 import { useQualityTier } from '@/lib/qualityTier';
 import type { CityBuilding } from '@/lib/api/types';
 
@@ -30,9 +31,15 @@ export const StreetDetails: React.FC<StreetDetailsProps> = ({
   sceneTransforms,
 }) => {
   const { cars, benches, bins, hydrants, fences } = useMemo(() => generateStreetProps(), []);
-  const { tier, isMobile } = useQualityTier();
+  const { tier } = useQualityTier();
+  const perf = usePerformanceProfile();
   const isRealistic = tier === 'realistic';
-  const halfOnMobile = <T,>(arr: T[]): T[] => (isMobile ? arr.filter((_, i) => i % 2 === 0) : arr);
+  const density = perf.spec.propDensityScale;
+  const scaleList = <T,>(arr: T[]): T[] => {
+    if (density >= 0.99) return arr;
+    const step = Math.max(1, Math.round(1 / Math.max(0.25, density)));
+    return arr.filter((_, i) => i % step === 0);
+  };
 
   const seats = useRef<THREE.InstancedMesh>(null);
   const backs = useRef<THREE.InstancedMesh>(null);
@@ -58,13 +65,16 @@ export const StreetDetails: React.FC<StreetDetailsProps> = ({
       put(legs.current, i * 2 + 1, [0.2, 0.09, 0]);
     });
     [seats, backs, legs].forEach((r) => {
-      if (r.current) r.current.instanceMatrix.needsUpdate = true;
+      if (r.current) {
+        r.current.instanceMatrix.needsUpdate = true;
+        r.current.computeBoundingSphere();
+      }
     });
   }, [benches]);
 
   const gardenSetItems = useMemo(
     () =>
-      benches.map((b, idx) => {
+      scaleList(benches).map((b, idx) => {
         const tf = resolveSceneItemTransform(sceneTransforms, `garden-table-${idx}`, b.x, b.z, b.yaw, 1);
         return {
           x: tf.x,
@@ -74,23 +84,24 @@ export const StreetDetails: React.FC<StreetDetailsProps> = ({
           scale: tf.scale,
         };
       }),
-    [benches, sceneTransforms]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [benches, sceneTransforms, density]
   );
 
   const binInstances = useMemo<RealModelInstance[]>(
-    () => halfOnMobile(bins).map((item) => ({ position: [item.x, ROAD_Y, item.z], rotation: [0, item.yaw, 0], scale: 1 })),
+    () => scaleList(bins).map((item) => ({ position: [item.x, ROAD_Y, item.z], rotation: [0, item.yaw, 0], scale: 1 })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [bins, isMobile]
+    [bins, density]
   );
   const hydrantInstances = useMemo<RealModelInstance[]>(
-    () => halfOnMobile(hydrants).map((item) => ({ position: [item.x, ROAD_Y, item.z], rotation: [0, item.yaw, 0], scale: 1 })),
+    () => scaleList(hydrants).map((item) => ({ position: [item.x, ROAD_Y, item.z], rotation: [0, item.yaw, 0], scale: 1 })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [hydrants, isMobile]
+    [hydrants, density]
   );
   const fenceInstances = useMemo<RealModelInstance[]>(
-    () => halfOnMobile(fences).map((item) => ({ position: [item.x, ROAD_Y, item.z], rotation: [0, item.yaw, 0], scale: 1 })),
+    () => scaleList(fences).map((item) => ({ position: [item.x, ROAD_Y, item.z], rotation: [0, item.yaw, 0], scale: 1 })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [fences, isMobile]
+    [fences, density]
   );
 
   const b = benches.length;
@@ -110,15 +121,15 @@ export const StreetDetails: React.FC<StreetDetailsProps> = ({
         items={gardenSetItems}
         fallback={
           <>
-            <instancedMesh ref={seats} args={[undefined, undefined, b]} castShadow receiveShadow raycast={NO_RAYCAST} frustumCulled={false}>
+            <instancedMesh ref={seats} args={[undefined, undefined, b]} castShadow={perf.spec.shadows} receiveShadow={perf.spec.shadows} raycast={NO_RAYCAST}>
               <boxGeometry args={[0.52, 0.025, 0.17]} />
               <meshStandardMaterial color="#6B4E34" roughness={0.82} />
             </instancedMesh>
-            <instancedMesh ref={backs} args={[undefined, undefined, b]} castShadow raycast={NO_RAYCAST} frustumCulled={false}>
+            <instancedMesh ref={backs} args={[undefined, undefined, b]} castShadow={perf.spec.shadows} raycast={NO_RAYCAST}>
               <boxGeometry args={[0.52, 0.15, 0.02]} />
               <meshStandardMaterial color="#6B4E34" roughness={0.82} />
             </instancedMesh>
-            <instancedMesh ref={legs} args={[undefined, undefined, b * 2]} castShadow raycast={NO_RAYCAST} frustumCulled={false}>
+            <instancedMesh ref={legs} args={[undefined, undefined, b * 2]} castShadow={perf.spec.shadows} raycast={NO_RAYCAST}>
               <boxGeometry args={[0.025, 0.18, 0.15]} />
               <meshStandardMaterial color="#20252B" roughness={0.5} metalness={0.6} />
             </instancedMesh>

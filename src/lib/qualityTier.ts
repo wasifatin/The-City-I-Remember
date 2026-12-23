@@ -1,9 +1,14 @@
 import { useSyncExternalStore } from 'react';
+import {
+  performanceProfile,
+  type PerformanceProfileId,
+} from '@/lib/performanceProfile';
 
 export type QualityTier = 'standard' | 'realistic';
 
 export interface QualityTierState {
   tier: QualityTier;
+  profile: PerformanceProfileId;
   isMobile: boolean;
   /** True when the current session auto-downgraded from realistic to standard. */
   autoDowngraded: boolean;
@@ -35,47 +40,17 @@ export function evaluateRealisticCapability(input: CapabilityProbeInput): boolea
 }
 
 function detectIsMobile(): boolean {
-  if (typeof window === 'undefined') return false;
-  return (
-    (window.matchMedia?.('(max-width: 767px)').matches ?? false) ||
-    (window.matchMedia?.('(pointer: coarse)').matches ?? false)
-  );
+  return performanceProfile.get().capabilities.isMobile;
 }
 
 function detectCapability(): boolean {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
-  const isMobile = detectIsMobile();
-  const nav = navigator as Navigator & { connection?: { saveData?: boolean } };
-  const saveData = Boolean(nav.connection?.saveData);
-  const hardwareConcurrency = navigator.hardwareConcurrency ?? 0;
-
-  if (isMobile || saveData || hardwareConcurrency < 4) {
-    return false;
-  }
-
-  let hasWebGL2 = false;
-  let rendererString = '';
-  try {
-    const canvas = document.createElement('canvas');
-    const gl = canvas.getContext('webgl2');
-    if (gl) {
-      hasWebGL2 = true;
-      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
-      if (dbg) {
-        rendererString = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) ?? '');
-      }
-      gl.getExtension('WEBGL_lose_context')?.loseContext();
-    }
-  } catch {
-    hasWebGL2 = false;
-  }
-
+  const cap = performanceProfile.get().capabilities;
   return evaluateRealisticCapability({
-    isMobile,
-    saveData,
-    hardwareConcurrency,
-    hasWebGL2,
-    rendererString,
+    isMobile: cap.isMobile,
+    saveData: cap.saveData,
+    hardwareConcurrency: cap.hardwareConcurrency,
+    hasWebGL2: cap.hasWebGL2,
+    rendererString: cap.rendererString,
   });
 }
 
@@ -91,11 +66,29 @@ function readSavedTier(): QualityTier | null {
 }
 
 function initialTierState(): QualityTierState {
+  const perf = performanceProfile.get();
   const isMobile = detectIsMobile();
   const saved = readSavedTier();
-  const tier: QualityTier = saved ?? (detectCapability() ? 'realistic' : 'standard');
+  let tier: QualityTier;
+  let profile: PerformanceProfileId = perf.detectedProfile;
+
+  if (saved === 'realistic') {
+    tier = 'realistic';
+    profile = 'high';
+    performanceProfile.setProfile('high', { autoDowngraded: false });
+  } else if (saved === 'standard') {
+    tier = 'standard';
+    profile = perf.detectedProfile === 'high' ? 'balanced' : perf.detectedProfile;
+    performanceProfile.setProfile(profile, { autoDowngraded: false });
+  } else {
+    const realisticCapable = detectCapability();
+    tier = perf.detectedProfile === 'high' && realisticCapable ? 'realistic' : 'standard';
+    profile = perf.detectedProfile;
+  }
+
   return {
     tier,
+    profile,
     isMobile,
     autoDowngraded: false,
     notice: null,
@@ -128,9 +121,14 @@ export const qualityTier = {
         /* ignore */
       }
     }
+    const detected = performanceProfile.get().detectedProfile;
+    const nextProfile: PerformanceProfileId =
+      tier === 'realistic' ? 'high' : detected === 'high' ? 'balanced' : detected;
+    performanceProfile.setProfile(nextProfile, { autoDowngraded: false });
     commit({
       ...state,
       tier,
+      profile: nextProfile,
       autoDowngraded: false,
       notice: noticeText ? { text: noticeText, nonce: Date.now() } : state.notice,
     });
@@ -146,10 +144,22 @@ export const qualityTier = {
     });
   },
   downgrade(reason = 'Switched to Standard graphics to keep frame rate smooth.') {
-    if (state.tier === 'standard') return;
+    if (state.tier === 'standard') {
+      const stepped = performanceProfile.stepDown();
+      if (stepped && stepped !== state.profile) {
+        commit({
+          ...state,
+          profile: stepped,
+          autoDowngraded: true,
+        });
+      }
+      return;
+    }
+    const stepped = performanceProfile.stepDown() ?? 'balanced';
     commit({
       ...state,
       tier: 'standard',
+      profile: stepped,
       autoDowngraded: true,
       notice: { text: reason, nonce: Date.now() },
     });
@@ -160,6 +170,7 @@ export const qualityTier = {
   },
   /** Test helper to re-evaluate initial state after changing mocks/localStorage. */
   resetForTests() {
+    performanceProfile.resetForTests();
     commit(initialTierState());
   },
 };

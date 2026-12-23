@@ -410,6 +410,25 @@ html.theme-light .diary-card {
   border: 1px solid rgba(40, 56, 72, 0.13);
   box-shadow: 0 14px 36px rgba(22, 34, 46, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.95);
 }
+
+/* On Performance / Fallback device profiles, skip heavy multi-pass backdrop blurs to keep UI & WebGL crisp at high FPS */
+html[data-blur-mode='lite'] .diary-panel,
+html[data-blur-mode='lite'] .diary-card,
+html[data-blur-mode='lite'] .fx-pill,
+html[data-blur-mode='lite'] .aria-card {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+html[data-blur-mode='lite'] .diary-panel {
+  background: rgba(14, 23, 34, 0.96);
+}
+html[data-blur-mode='lite'] .diary-card {
+  background: rgba(16, 26, 38, 0.94);
+}
+html.theme-light[data-blur-mode='lite'] .diary-panel,
+html.theme-light[data-blur-mode='lite'] .diary-card {
+  background: rgba(252, 252, 253, 0.97);
+}
 html.theme-light .fx-pill {
   color: #1A3A4A;
   background: rgba(252, 252, 253, 0.88);

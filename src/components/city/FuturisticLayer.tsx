@@ -38,9 +38,11 @@ const beaconFragment = /* glsl */ `
   varying float vH;
   varying vec3 vInst;
   void main() {
-    float fade = pow(1.0 - vH, 1.6);
+    float topFade = pow(1.0 - vH, 1.6);
+    float bottomFade = smoothstep(0.0, 0.16, vH);
+    float fade = topFade * bottomFade;
     float scan = 0.55 + 0.45 * sin(vH * 38.0 - uTime * 3.2);
-    gl_FragColor = vec4(vInst * (1.4 + scan), fade * (0.20 + 0.18 * scan));
+    gl_FragColor = vec4(vInst * (1.25 + scan * 0.85), fade * (0.16 + 0.14 * scan));
   }
 `;
 

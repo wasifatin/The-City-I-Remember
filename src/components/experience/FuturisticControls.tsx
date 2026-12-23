@@ -8,14 +8,23 @@ import { futureFx, pickMemoryOfTheDay, publicMemoryBuildings, useFutureFx } from
 const TOUR_INTERVAL_MS = 9000;
 
 const btn =
-  'fx-pill pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full transition focus-visible:outline-2 focus-visible:outline-offset-2';
+  'fx-pill pointer-events-auto flex h-9 w-9 xl:h-10 xl:w-10 items-center justify-center rounded-full transition focus-visible:outline-2 focus-visible:outline-offset-2';
 
 /**
- * Left-edge floating tools: Neon FX, Memory of the Day, guided City Tour and Photo Mode.
- * Only shown on the Explore view (the 3D city).
+ * Floating city tools: Neon FX, Realistic mode, Memory of the Day, Walk Mode,
+ * guided City Tour, Aria guide, and Photo Mode.
+ * Only shown on the active Explore 3D city view after entering.
  */
 export const FuturisticControls: React.FC = () => {
-  const { route, user, buildings, selectBuildingByMemoryId, createWizardOpen, listViewOpen } = useCity();
+  const {
+    route,
+    enteredCity,
+    user,
+    buildings,
+    selectBuildingByMemoryId,
+    createWizardOpen,
+    listViewOpen,
+  } = useCity();
   const { neon, tour, guide, lastPet } = useFutureFx();
   const { active: walking } = useWalkMode();
   const { tier, notice: qualityNotice } = useQualityTier();
@@ -23,10 +32,25 @@ export const FuturisticControls: React.FC = () => {
   const [flash, setFlash] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const tourIndexRef = useRef(0);
+  const toastTimerRef = useRef<number | null>(null);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
-    window.setTimeout(() => setToast(null), 2600);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 2600);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
   }, []);
 
   useEffect(() => {
@@ -79,7 +103,7 @@ export const FuturisticControls: React.FC = () => {
     futureFx.setTour(false);
     selectBuildingByMemoryId(pick.memoryId);
     showToast('Memory of the Day');
-  }, [buildings, selectBuildingByMemoryId, showToast]);
+  }, [buildings, user, selectBuildingByMemoryId, showToast]);
 
   const takePhoto = useCallback(() => {
     const source = document.querySelector<HTMLCanvasElement>('canvas');
@@ -128,14 +152,14 @@ export const FuturisticControls: React.FC = () => {
     }
   }, [showToast]);
 
-  if (route !== '/' || listViewOpen) return null;
+  if (!enteredCity || route !== '/' || listViewOpen || createWizardOpen || walking) return null;
 
   return (
     <>
       <div
         role="toolbar"
         aria-label="City tools"
-        className="pointer-events-none fixed left-3 top-1/2 z-[28] flex -translate-y-1/2 flex-col gap-1.5 md:left-40 md:top-[8.2rem] md:translate-y-0 md:flex-row md:gap-2"
+        className="pointer-events-none fixed left-1/2 top-[9.15rem] z-22 flex max-w-[calc(100vw-1rem)] -translate-x-1/2 flex-row items-center gap-1.5 overflow-x-auto pb-0.5 lg:left-4 lg:top-[4.35rem] lg:translate-x-0 lg:overflow-visible lg:pb-0 [&::-webkit-scrollbar]:hidden"
       >
         <button
           type="button"
@@ -214,8 +238,12 @@ export const FuturisticControls: React.FC = () => {
           <Camera size={18} aria-hidden="true" />
         </button>
       </div>
-      <div aria-live="polite" className="pointer-events-none fixed left-20 top-1/2 z-20 -translate-y-1/2">
-        {toast && <span className="fx-pill whitespace-nowrap rounded-full px-3 py-1.5 font-ui-label text-xs">{toast}</span>}
+      <div aria-live="polite" className="pointer-events-none fixed left-1/2 top-[12rem] z-40 max-w-[min(92vw,420px)] -translate-x-1/2 text-center lg:top-[7.5rem]">
+        {toast && (
+          <span className="fx-pill inline-block rounded-2xl px-3.5 py-1.5 font-ui-label text-xs leading-snug">
+            {toast}
+          </span>
+        )}
       </div>
       {flash && <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-40 bg-white/70" />}
     </>

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
-import { Html } from '@react-three/drei';
+import { CityHtml as Html } from '@/components/city/CityHtml';
 import * as THREE from 'three';
 import { DISTRICT_BY_ID, DISTRICT_FOOTPRINTS } from '@/config/cityDistricts';
 import {
@@ -11,7 +11,17 @@ import {
 import { createCityTextureSet } from '@/components/city/cityTextures';
 import { usePbrMaterial } from '@/components/city/pbrMaterials';
 import { RealModel, useAssetAvailable, type RealModelInstance } from '@/components/city/RealModel';
+import {
+  UploadedConcreteBuildingBatch,
+  UploadedDreamHouseBatch,
+  UploadedHouseBatch,
+  UploadedLearningBuildingBatch,
+  UploadedShaheedMinarModel,
+  type UploadedHouseItem,
+} from '@/components/city/UploadedCityAssets';
 import { getBuildingAssetId, getModelFootprintRadius } from '@/config/assetManifest';
+import { LEARNING_ADDON_BUILDINGS } from '@/components/city/worldColliders';
+import { resolveSceneItemTransform, type SceneItemTransform } from '@/config/worldElementsRegistry';
 import { useQualityTier } from '@/lib/qualityTier';
 import { hashString } from '@/lib/cityLayout';
 import type { CityBuilding, DistrictId } from '@/lib/api/types';
@@ -155,26 +165,31 @@ const BuildingTypeBatch: React.FC<BatchProps> = ({
       }
 
       // Per-building interactive ON/OFF window illumination using meshBasicMaterial
+      // Day mode: cool reflective slate glass; Night mode: warm amber emissive glow for controlled bloom
       const districtGlow =
         b.privacy === 'private'
           ? '#D1C3F2'
           : isPending
             ? '#CBE0EE'
-            : district?.visualTheme.lightColor ?? '#FFE092';
+            : district?.visualTheme.lightColor ?? '#FFCF7A';
 
       if (isTimeOutside || isSearchFilteredOut) {
-        tempColor.set(isLight ? '#7B93A4' : '#1E2833');
+        tempColor.set(isLight ? '#8FA3B2' : '#1E2833');
       } else if (!isBuildingLit) {
         // Explicit Lights OFF -> dark window panes
-        tempColor.set(isLight ? '#557B94' : '#24323F');
+        tempColor.set(isLight ? '#617F94' : '#1E2B38');
       } else if (isSelected) {
-        tempColor.set('#FFF5CA');
+        tempColor.set(isLight ? '#FCE7B2' : '#FFF0B8').multiplyScalar(isLight ? 1 : 1.32);
       } else if (isHovered || isConnected || (matchedMemoryIds && matchedMemoryIds.has(b.memoryId))) {
-        tempColor.set('#FFE694');
+        tempColor.set(isLight ? '#D4E4EE' : '#FFDF92').multiplyScalar(isLight ? 1 : 1.2);
       } else if (hasSelection) {
-        tempColor.set(districtGlow).multiplyScalar(0.55);
+        tempColor.set(isLight ? '#92ABC0' : districtGlow).multiplyScalar(isLight ? 0.92 : 0.55);
+      } else if (isLight) {
+        // Architectural daylight glass tint (avoids neon glowing panes at noon)
+        tempColor.set('#7A9BB3').lerp(new THREE.Color(districtGlow), 0.14);
       } else {
-        tempColor.set(districtGlow);
+        // Cinematic night warm window glow
+        tempColor.set(districtGlow).multiplyScalar(1.18);
       }
       windowsRef.current?.setColorAt(idx, tempColor);
     });
@@ -424,6 +439,7 @@ interface InstancedCityBuildingsProps {
   emptyDistrictIds: DistrictId[];
   elementLights: Record<string, boolean>;
   lightSwitchMode: boolean;
+  sceneTransforms?: Record<string, SceneItemTransform>;
   onSelect: (memoryId: string) => void;
   onEnsureLit: (buildingId: string) => void;
   onToggleLight: (buildingId: string) => void;
@@ -446,6 +462,7 @@ export const InstancedCityBuildings: React.FC<InstancedCityBuildingsProps> = ({
   emptyDistrictIds,
   elementLights,
   lightSwitchMode,
+  sceneTransforms,
   onSelect,
   onEnsureLit,
   onToggleLight,
@@ -454,8 +471,7 @@ export const InstancedCityBuildings: React.FC<InstancedCityBuildingsProps> = ({
   const isLight = themeMode === 'light';
   const blueprints = useMemo(() => createVariantBuildingBlueprints(), []);
   const textures = useMemo(() => createCityTextureSet(), []);
-  const revealRef = useRef(0);
-  const [revealProgress, setRevealProgress] = React.useState(() => (reducedMotion ? 1 : 0.25));
+  const revealProgress = 1;
   const hoverClearTimerRef = useRef<number | null>(null);
   const selectedRingRef = useRef<THREE.Mesh>(null);
   const selectedLightRef = useRef<THREE.PointLight>(null);
@@ -497,14 +513,6 @@ export const InstancedCityBuildings: React.FC<InstancedCityBuildingsProps> = ({
   };
 
   useFrame((state, delta) => {
-    if (revealRef.current < 1) {
-      revealRef.current = reducedMotion ? 1 : Math.min(1, revealRef.current + delta * 1.45);
-      const stepped = revealRef.current >= 1 ? 1 : Math.round(revealRef.current * 8) / 8;
-      if (stepped > revealProgress || stepped === 1) {
-        setRevealProgress(stepped);
-      }
-    }
-
     if (selectedRingRef.current && !reducedMotion) {
       const pulse = 1 + Math.sin(state.clock.elapsedTime * 2.6) * 0.08;
       selectedRingRef.current.scale.set(pulse, pulse, 1);
@@ -538,18 +546,223 @@ export const InstancedCityBuildings: React.FC<InstancedCityBuildingsProps> = ({
   const grouped = useMemo(() => {
     const map = new Map<BuildingVariantKey, CityBuilding[]>();
     for (const b of visibleBuildings) {
-      let variant: BuildingVariantKey = b.buildingType;
-      if (b.buildingType === 'house') {
-        variant = hashString(b.id) % 2 === 0 ? 'house_coastal' : 'house_amber';
-      } else if (b.buildingType === 'station') {
-        variant = hashString(b.id) % 2 === 0 ? 'station_express' : 'station_grand';
+      if (
+        b.buildingType === 'house' ||
+        b.buildingType === 'cafe' ||
+        b.buildingType === 'garden' ||
+        b.buildingType === 'station' ||
+        b.buildingType === 'observatory' ||
+        b.buildingType === 'school' ||
+        b.buildingType === 'shaheed_monument'
+      ) {
+        continue; // Rendered via Uploaded* components
       }
+      const variant: BuildingVariantKey = b.buildingType;
       const list = map.get(variant) ?? [];
       list.push(b);
       map.set(variant, list);
     }
     return map;
   }, [visibleBuildings]);
+
+  // Split house, cafe, and garden structures across the 3 new uploaded architectures
+  // (0: Stylized Ochre Townhouse, 1: Residential Family House, 2: Weathered Timber House)
+  const houseBatches = useMemo<[UploadedHouseItem[], UploadedHouseItem[], UploadedHouseItem[]]>(() => {
+    const out: [UploadedHouseItem[], UploadedHouseItem[], UploadedHouseItem[]] = [[], [], []];
+    for (const b of visibleBuildings) {
+      if (b.buildingType !== 'house' && b.buildingType !== 'cafe' && b.buildingType !== 'garden') {
+        continue;
+      }
+      const h = hashString(b.id);
+      const mIdx =
+        b.buildingType === 'house'
+          ? h % 3
+          : b.buildingType === 'cafe'
+            ? h % 2 === 0
+              ? 0
+              : 1
+            : h % 2 === 0
+              ? 2
+              : 1;
+      const scaleMult = b.buildingType === 'house' ? 1.0 : b.buildingType === 'cafe' ? 0.94 : 0.9;
+      const storedLit = elementLights[b.id];
+      out[mIdx].push({
+        id: b.id,
+        memoryId: b.memoryId,
+        posX: b.posX,
+        posZ: b.posZ,
+        rotationY: b.rotationY,
+        scale: b.scale * scaleMult,
+        eventYear: b.eventYear,
+        isSelected: !dimCity && b.memoryId === selectedMemoryId,
+        isHovered: !dimCity && b.id === hoveredBuildingId,
+        isConnected: !dimCity && connectedMemoryIds.has(b.memoryId),
+        isFilteredOut: Boolean(matchedMemoryIds && !matchedMemoryIds.has(b.memoryId)),
+        isTimeOutside: timeTravelActive && (b.eventYear < timeTravelRange[0] || b.eventYear > timeTravelRange[1]),
+        isLit: storedLit !== undefined ? storedLit : !isLight,
+      });
+    }
+    return out;
+  }, [
+    visibleBuildings,
+    elementLights,
+    dimCity,
+    selectedMemoryId,
+    hoveredBuildingId,
+    connectedMemoryIds,
+    matchedMemoryIds,
+    timeTravelActive,
+    timeTravelRange,
+    isLight,
+  ]);
+
+  // Split in-plot Forgotten Station buildings across the 3 weathered concrete block models
+  const stationBatches = useMemo<[UploadedHouseItem[], UploadedHouseItem[], UploadedHouseItem[]]>(() => {
+    const out: [UploadedHouseItem[], UploadedHouseItem[], UploadedHouseItem[]] = [[], [], []];
+    let idx = 0;
+    for (const b of visibleBuildings) {
+      if (b.buildingType !== 'station') continue;
+      const mIdx = (idx % 3) as 0 | 1 | 2;
+      idx += 1;
+      const storedLit = elementLights[b.id];
+      out[mIdx].push({
+        id: b.id,
+        memoryId: b.memoryId,
+        posX: b.posX,
+        posZ: b.posZ,
+        rotationY: b.rotationY,
+        scale: b.scale,
+        eventYear: b.eventYear,
+        isSelected: !dimCity && b.memoryId === selectedMemoryId,
+        isHovered: !dimCity && b.id === hoveredBuildingId,
+        isConnected: !dimCity && connectedMemoryIds.has(b.memoryId),
+        isFilteredOut: Boolean(matchedMemoryIds && !matchedMemoryIds.has(b.memoryId)),
+        isTimeOutside: timeTravelActive && (b.eventYear < timeTravelRange[0] || b.eventYear > timeTravelRange[1]),
+        isLit: storedLit !== undefined ? storedLit : !isLight,
+      });
+    }
+    return out;
+  }, [
+    visibleBuildings,
+    elementLights,
+    dimCity,
+    selectedMemoryId,
+    hoveredBuildingId,
+    connectedMemoryIds,
+    matchedMemoryIds,
+    timeTravelActive,
+    timeTravelRange,
+    isLight,
+  ]);
+
+  // Split Dream District observatory buildings evenly between Ancient Stone House (0) and Modern 3D Cottage (1)
+  const dreamHouseBatches = useMemo<[UploadedHouseItem[], UploadedHouseItem[]]>(() => {
+    const out: [UploadedHouseItem[], UploadedHouseItem[]] = [[], []];
+    let idx = 0;
+    for (const b of visibleBuildings) {
+      if (b.buildingType !== 'observatory') continue;
+      const mIdx: 0 | 1 = idx % 2 === 0 ? 0 : 1;
+      idx += 1;
+      const storedLit = elementLights[b.id];
+      out[mIdx].push({
+        id: b.id,
+        memoryId: b.memoryId,
+        posX: b.posX,
+        posZ: b.posZ,
+        rotationY: b.rotationY,
+        scale: b.scale,
+        eventYear: b.eventYear,
+        isSelected: !dimCity && b.memoryId === selectedMemoryId,
+        isHovered: !dimCity && b.id === hoveredBuildingId,
+        isConnected: !dimCity && connectedMemoryIds.has(b.memoryId),
+        isFilteredOut: Boolean(matchedMemoryIds && !matchedMemoryIds.has(b.memoryId)),
+        isTimeOutside: timeTravelActive && (b.eventYear < timeTravelRange[0] || b.eventYear > timeTravelRange[1]),
+        isLit: storedLit !== undefined ? storedLit : !isLight,
+      });
+    }
+    return out;
+  }, [
+    visibleBuildings,
+    elementLights,
+    dimCity,
+    selectedMemoryId,
+    hoveredBuildingId,
+    connectedMemoryIds,
+    matchedMemoryIds,
+    timeTravelActive,
+    timeTravelRange,
+    isLight,
+  ]);
+
+  // Split Learning Quarter school buildings between Police Station (0) and Neoclassical Apartment (1),
+  // plus add the Neoclassical + Realistic Brick PBR buildings from Neoclassical_apartment_building.zip
+  // into open parcels inside The Learning Quarter when the district is present.
+  const learningBatches = useMemo<[UploadedHouseItem[], UploadedHouseItem[], UploadedHouseItem[]]>(() => {
+    const out: [UploadedHouseItem[], UploadedHouseItem[], UploadedHouseItem[]] = [[], [], []];
+    let idx = 0;
+    let hasLearningQuarter = false;
+    for (const b of visibleBuildings) {
+      if (b.districtId === 'learning-quarter') hasLearningQuarter = true;
+      if (b.buildingType !== 'school') continue;
+      const mIdx: 0 | 1 = idx % 2 === 0 ? 0 : 1;
+      idx += 1;
+      const storedLit = elementLights[b.id];
+      out[mIdx].push({
+        id: b.id,
+        memoryId: b.memoryId,
+        posX: b.posX,
+        posZ: b.posZ,
+        rotationY: b.rotationY,
+        scale: b.scale,
+        eventYear: b.eventYear,
+        isSelected: !dimCity && b.memoryId === selectedMemoryId,
+        isHovered: !dimCity && b.id === hoveredBuildingId,
+        isConnected: !dimCity && connectedMemoryIds.has(b.memoryId),
+        isFilteredOut: Boolean(matchedMemoryIds && !matchedMemoryIds.has(b.memoryId)),
+        isTimeOutside: timeTravelActive && (b.eventYear < timeTravelRange[0] || b.eventYear > timeTravelRange[1]),
+        isLit: storedLit !== undefined ? storedLit : !isLight,
+      });
+    }
+    if (hasLearningQuarter && !timeTravelActive) {
+      for (const a of LEARNING_ADDON_BUILDINGS) {
+        const storedLit = elementLights[a.id];
+        const tf = resolveSceneItemTransform(sceneTransforms, a.id, a.posX, a.posZ, a.rotationY, a.scale);
+        out[a.batch].push({
+          id: a.id,
+          memoryId: '',
+          posX: tf.x,
+          posZ: tf.z,
+          rotationY: tf.rotation,
+          scale: tf.scale,
+          eventYear: 2012,
+          isSelected: false,
+          isHovered: !dimCity && a.id === hoveredBuildingId,
+          isConnected: false,
+          isFilteredOut: false,
+          isTimeOutside: false,
+          isLit: storedLit !== undefined ? storedLit : !isLight,
+        });
+      }
+    }
+    return out;
+  }, [
+    visibleBuildings,
+    elementLights,
+    sceneTransforms,
+    dimCity,
+    selectedMemoryId,
+    hoveredBuildingId,
+    connectedMemoryIds,
+    matchedMemoryIds,
+    timeTravelActive,
+    timeTravelRange,
+    isLight,
+  ]);
+
+  const shaheedBuildings = useMemo(
+    () => visibleBuildings.filter((b) => b.buildingType === 'shaheed_monument'),
+    [visibleBuildings]
+  );
 
   const selectedBuilding = useMemo(
     () => visibleBuildings.find((b) => b.memoryId === selectedMemoryId) ?? null,
@@ -596,6 +809,131 @@ export const InstancedCityBuildings: React.FC<InstancedCityBuildingsProps> = ({
           onHoverEnter={handleHoverEnter}
           onHoverLeave={handleHoverLeave}
         />
+      ))}
+
+      {([0, 1, 2] as const).map((mIdx) => {
+        const houseItems = houseBatches[mIdx];
+        if (!houseItems.length) return null;
+        return (
+          <UploadedHouseBatch
+            key={`uploaded-house-${mIdx}`}
+            modelIndex={mIdx}
+            items={houseItems}
+            isLight={isLight}
+            dimCity={dimCity}
+            revealProgress={revealProgress}
+            lightSwitchMode={lightSwitchMode}
+            onSelect={onSelect}
+            onEnsureLit={onEnsureLit}
+            onToggleLight={onToggleLight}
+            onHoverEnter={handleHoverEnter}
+            onHoverLeave={handleHoverLeave}
+            fallback={null}
+          />
+        );
+      })}
+
+      {([0, 1, 2] as const).map((mIdx) => {
+        const items = stationBatches[mIdx];
+        if (!items.length) return null;
+        return (
+          <UploadedConcreteBuildingBatch
+            key={`concrete-station-${mIdx}`}
+            modelIndex={mIdx}
+            items={items}
+            isLight={isLight}
+            dimCity={dimCity}
+            revealProgress={revealProgress}
+            lightSwitchMode={lightSwitchMode}
+            onSelect={onSelect}
+            onEnsureLit={onEnsureLit}
+            onToggleLight={onToggleLight}
+            onHoverEnter={handleHoverEnter}
+            onHoverLeave={handleHoverLeave}
+            fallback={null}
+          />
+        );
+      })}
+
+      {([0, 1] as const).map((mIdx) => {
+        const items = dreamHouseBatches[mIdx];
+        if (!items.length) return null;
+        return (
+          <UploadedDreamHouseBatch
+            key={`dream-house-${mIdx}`}
+            modelIndex={mIdx}
+            items={items}
+            isLight={isLight}
+            dimCity={dimCity}
+            revealProgress={revealProgress}
+            lightSwitchMode={lightSwitchMode}
+            onSelect={onSelect}
+            onEnsureLit={onEnsureLit}
+            onToggleLight={onToggleLight}
+            onHoverEnter={handleHoverEnter}
+            onHoverLeave={handleHoverLeave}
+            fallback={null}
+          />
+        );
+      })}
+
+      {([0, 1, 2] as const).map((mIdx) => {
+        const items = learningBatches[mIdx];
+        if (!items.length) return null;
+        return (
+          <UploadedLearningBuildingBatch
+            key={`learning-bldg-${mIdx}`}
+            modelIndex={mIdx}
+            items={items}
+            isLight={isLight}
+            dimCity={dimCity}
+            revealProgress={revealProgress}
+            lightSwitchMode={lightSwitchMode}
+            onSelect={onSelect}
+            onEnsureLit={onEnsureLit}
+            onToggleLight={onToggleLight}
+            onHoverEnter={handleHoverEnter}
+            onHoverLeave={handleHoverLeave}
+            fallback={null}
+          />
+        );
+      })}
+
+      {/* Central Shaheed Minar user memory buildings (replaces procedural monument blocks) */}
+      {shaheedBuildings.map((b) => (
+        <group
+          key={`shaheed-${b.id}`}
+          position={[b.posX, 0.285, b.posZ]}
+          rotation={[0, b.rotationY, 0]}
+          scale={b.scale * 0.72 * revealProgress}
+          onPointerOver={(e) => {
+            if (dimCity) return;
+            e.stopPropagation();
+            document.body.style.cursor = 'pointer';
+            handleHoverEnter(b.id);
+          }}
+          onPointerOut={(e) => {
+            e.stopPropagation();
+            document.body.style.cursor = 'auto';
+            handleHoverLeave();
+          }}
+          onClick={(e) => {
+            if (dimCity) return;
+            e.stopPropagation();
+            if (e.delta > 6) return;
+            if (lightSwitchMode) onToggleLight(b.id);
+            else {
+              onEnsureLit(b.id);
+              onSelect(b.memoryId);
+            }
+          }}
+        >
+          <UploadedShaheedMinarModel isLight={isLight} fallback={null} />
+          <mesh position={[0, 0.9, 0]}>
+            <cylinderGeometry args={[1.45, 1.45, 1.9, 10]} />
+            <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+          </mesh>
+        </group>
       ))}
 
       {/* Subtle "Awaiting review" shimmer on owner's pending buildings */}

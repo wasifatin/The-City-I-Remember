@@ -1,12 +1,31 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { CityBuilding } from '@/lib/api/types';
 import { futureFx } from '@/lib/futureFx';
 import { playAnimalSound } from '@/lib/animalSounds';
-import { AnimatedGlbActor, type RigClipIntent } from '@/components/city/AnimatedGlbActor';
-import { useAssetAvailable } from '@/components/city/RealModel';
-import { useQualityTier } from '@/lib/qualityTier';
+import {
+  UploadedCatModel,
+  UploadedCowModel,
+  UploadedDogModel,
+  UploadedGoatModel,
+  UploadedPigeonModel,
+  type CatAnimState,
+  type CowAnimState,
+  type DogAnimState,
+  type GoatAnimState,
+  type PigeonAnimState,
+} from '@/components/city/UploadedCityAssets';
+import type { CatSkinId } from '@/components/city/rigCatMesh';
+import {
+  buildWorldColliders,
+  clampToDistrictOrLand,
+  isOnLandOrBridge,
+  isPointClearOfWorld,
+  liveActorRegistry,
+  resolvePointAgainstWorld,
+  type WorldColliders,
+} from '@/components/city/worldColliders';
 
 type Species = 'cat' | 'dog' | 'pigeon' | 'cow' | 'goat';
 type Mode = 'walk' | 'idle' | 'petted' | 'scatter';
@@ -24,13 +43,15 @@ interface AnimalDef {
   az: number;
   coat: string;
   accent: string;
+  catSkin?: CatSkinId;
 }
 
 /* Anchors are district centres: cats and dogs live in town, pigeons in the squares, the farm sits in the Quiet Gardens. */
 const DEFS: AnimalDef[] = [
-  { id: 'cat-1', species: 'cat', name: 'Mishti', ax: 1, az: -17, coat: '#B3793F', accent: '#E8DCC6' },
-  { id: 'cat-2', species: 'cat', name: 'Mini', ax: 1, az: -17, coat: '#7C8189', accent: '#E8E4DC' },
-  { id: 'cat-3', species: 'cat', name: 'Tuni', ax: 21, az: -9, coat: '#25272C', accent: '#25272C' },
+  { id: 'cat-1', species: 'cat', name: 'Mishti', ax: 1, az: -17, coat: '#B3793F', accent: '#E8DCC6', catSkin: 'sumpi' },
+  { id: 'cat-2', species: 'cat', name: 'Mini', ax: 1, az: -17, coat: '#7C8189', accent: '#E8E4DC', catSkin: 'realistic' },
+  { id: 'cat-3', species: 'cat', name: 'Tuni', ax: 21, az: -9, coat: '#25272C', accent: '#25272C', catSkin: 'sumpi' },
+  { id: 'cat-4', species: 'cat', name: 'Puti', ax: 21, az: -9, coat: '#B3793F', accent: '#E8DCC6', catSkin: 'realistic' },
   { id: 'dog-1', species: 'dog', name: 'Bruno', ax: -19, az: -15, coat: '#B58A55', accent: '#E3D3B6' },
   { id: 'dog-2', species: 'dog', name: 'Tiger', ax: -19, az: -15, coat: '#5E4331', accent: '#C9A67C' },
   { id: 'dog-3', species: 'dog', name: 'Lalu', ax: -20, az: 12, coat: '#CDBB9C', accent: '#F0E7D6' },
@@ -54,6 +75,14 @@ const HIT: Record<Species, { r: number; y: number }> = {
   goat: { r: 0.3, y: 0.16 },
 };
 
+const ANIMAL_RADIUS: Record<Species, number> = {
+  cat: 0.14,
+  dog: 0.18,
+  pigeon: 0.12,
+  cow: 0.34,
+  goat: 0.22,
+};
+
 interface Runtime {
   pos: THREE.Vector3;
   target: THREE.Vector3;
@@ -70,32 +99,32 @@ function rand(seed: number): number {
   return x - Math.floor(x);
 }
 
-function isClear(avoid: Array<[number, number]>, x: number, z: number, r: number): boolean {
-  for (const [bx, bz] of avoid) {
-    const dx = bx - x;
-    const dz = bz - z;
-    if (dx * dx + dz * dz < r * r) return false;
-  }
-  return true;
-}
-
 function pickWaypoint(
   def: AnimalDef,
   from: THREE.Vector3,
-  avoid: Array<[number, number]>,
+  world: WorldColliders,
+  radius: number,
   seed: number,
   out: THREE.Vector3
 ): boolean {
-  for (let k = 0; k < 18; k++) {
+  const skipLowProps = def.species === 'pigeon';
+  for (let k = 0; k < 24; k++) {
     const a = rand(seed + k * 3.1) * Math.PI * 2;
-    const d = 1.4 + rand(seed + k * 7.7) * 4;
+    const d = 1.1 + rand(seed + k * 7.7) * 4.2;
     const x = from.x + Math.cos(a) * d;
     const z = from.z + Math.sin(a) * d;
     if ((x - def.ax) ** 2 + (z - def.az) ** 2 > WANDER_RADIUS ** 2) continue;
-    if (!isClear(avoid, x, z, 1.7)) continue;
-    const mx = (from.x + x) / 2;
-    const mz = (from.z + z) / 2;
-    if (!isClear(avoid, mx, mz, 1.3)) continue;
+    if (!isOnLandOrBridge(world, x, z, 0.42)) continue;
+    let clear = true;
+    for (const f of [0.25, 0.5, 0.75, 1.0]) {
+      const px = from.x + (x - from.x) * f;
+      const pz = from.z + (z - from.z) * f;
+      if (!isPointClearOfWorld(world, px, pz, radius + 0.08, { skipLowProps })) {
+        clear = false;
+        break;
+      }
+    }
+    if (!clear) continue;
     out.set(x, GROUND_Y, z);
     return true;
   }
@@ -398,9 +427,21 @@ function findParts(root: THREE.Object3D): Parts {
 export const AnimalLife: React.FC<{ buildings: CityBuilding[]; reducedMotion: boolean }> = ({ buildings, reducedMotion }) => {
   const groupRefs = useRef<Array<THREE.Group | null>>([]);
   const partsRef = useRef<Array<Parts | null>>([]);
-  const avoidRef = useRef<Array<[number, number]>>([]);
   const placedRef = useRef<boolean[]>([]);
-  avoidRef.current = buildings.map((b) => [b.posX, b.posZ] as [number, number]);
+  const world = useMemo(
+    () => buildWorldColliders({ buildings, includeDoorways: false }),
+    [buildings]
+  );
+
+  useEffect(() => {
+    placedRef.current = [];
+  }, [world]);
+
+  useEffect(() => {
+    return () => {
+      DEFS.forEach((def) => liveActorRegistry.remove(def.id));
+    };
+  }, []);
 
   const runtime = useMemo<Runtime[]>(
     () =>
@@ -453,48 +494,59 @@ export const AnimalLife: React.FC<{ buildings: CityBuilding[]; reducedMotion: bo
     futureFx.registerPet(def.name, def.species);
   };
 
-  const { tier } = useQualityTier();
-  const isRealistic = tier === 'realistic';
-  const catAvail = useAssetAvailable(isRealistic ? 'cat' : null);
-  const dogAvail = useAssetAvailable(isRealistic ? 'dog' : null);
-  const pigeonAvail = useAssetAvailable(isRealistic ? 'pigeon' : null);
-  const cowAvail = useAssetAvailable(isRealistic ? 'cow' : null);
-  const goatAvail = useAssetAvailable(isRealistic ? 'goat' : null);
-  const speciesAvail: Record<Species, boolean> = {
-    cat: isRealistic && (catAvail.high || catAvail.low),
-    dog: isRealistic && (dogAvail.high || dogAvail.low),
-    pigeon: isRealistic && (pigeonAvail.high || pigeonAvail.low),
-    cow: isRealistic && (cowAvail.high || cowAvail.low),
-    goat: isRealistic && (goatAvail.high || goatAvail.low),
-  };
-  const anyRealAnimal = Object.values(speciesAvail).some(Boolean);
-  const clipIntentsRef = useRef<RigClipIntent[]>(DEFS.map(() => 'idle'));
-  const [clipStates, setClipStates] = useState<RigClipIntent[]>(() => DEFS.map(() => 'idle'));
+  const catAnimRef = useRef<CatAnimState[]>(
+    DEFS.map((_, i) => ({ mode: 'idle', trotPhase: (i * 0.37) % 1 }))
+  );
+  const pigeonAnimRef = useRef<PigeonAnimState[]>(
+    DEFS.map((_, i) => ({ mode: 'idle', phase: i * 1.13 }))
+  );
+  const cowAnimRef = useRef<CowAnimState[]>(
+    DEFS.map((_, i) => ({ mode: 'idle', phase: i * 1.47 }))
+  );
+  const dogAnimRef = useRef<DogAnimState[]>(
+    DEFS.map((_, i) => ({ mode: 'idle', phase: i * 1.29, restPose: i % 2 === 0 ? 'sit' : 'lie' }))
+  );
+  const goatAnimRef = useRef<GoatAnimState[]>(
+    DEFS.map((_, i) => ({ mode: 'idle', phase: i * 1.53 }))
+  );
 
   useFrame((state, delta) => {
     const dt = Math.min(delta, 0.05);
     const t = state.clock.elapsedTime;
-    let clipsChanged = false;
     DEFS.forEach((def, i) => {
       const g = groupRefs.current[i];
       const rt = runtime[i];
       if (!g) return;
       if (!partsRef.current[i]) partsRef.current[i] = findParts(g);
       const parts = partsRef.current[i] as Parts;
-      if (!placedRef.current[i] && avoidRef.current.length > 0) {
+      const radius = ANIMAL_RADIUS[def.species];
+      const skipLowProps = def.species === 'pigeon';
+
+      if (!placedRef.current[i]) {
         placedRef.current[i] = true;
-        for (let k = 0; k < 40; k++) {
+        let placed = false;
+        for (let k = 0; k < 42; k++) {
           const a = rand(i * 13 + k * 2.3) * Math.PI * 2;
-          const d = rand(i * 29 + k * 4.1) * 7;
+          const d = 0.8 + rand(i * 29 + k * 4.1) * 6.5;
           const x = def.ax + Math.cos(a) * d;
           const z = def.az + Math.sin(a) * d;
-          if (isClear(avoidRef.current, x, z, 1.8)) {
+          if (
+            isOnLandOrBridge(world, x, z, 0.45) &&
+            isPointClearOfWorld(world, x, z, radius + 0.16, { skipLowProps })
+          ) {
             rt.pos.set(x, GROUND_Y, z);
             rt.start.copy(rt.pos);
+            placed = true;
             break;
           }
         }
+        if (!placed) {
+          resolvePointAgainstWorld(world, rt.pos, radius + 0.06, { skipLowProps });
+          clampToDistrictOrLand(world, rt.pos, 0.35);
+          rt.start.copy(rt.pos);
+        }
       }
+
       const speed = SPEED[def.species];
       let moving = false;
       let lift = 0;
@@ -502,14 +554,14 @@ export const AnimalLife: React.FC<{ buildings: CityBuilding[]; reducedMotion: bo
       if (rt.mode === 'idle') {
         rt.timer -= dt;
         if (rt.timer <= 0 && !reducedMotion) {
-          if (pickWaypoint(def, rt.pos, avoidRef.current, i * 100 + Math.floor(t), rt.target)) rt.mode = 'walk';
-          else rt.timer = 2;
+          if (pickWaypoint(def, rt.pos, world, radius, i * 100 + Math.floor(t), rt.target)) rt.mode = 'walk';
+          else rt.timer = 1.6;
         } else if (rt.timer <= 0) rt.timer = 4;
       } else if (rt.mode === 'walk') {
         const dx = rt.target.x - rt.pos.x;
         const dz = rt.target.z - rt.pos.z;
         const dist = Math.hypot(dx, dz);
-        if (dist < 0.08) {
+        if (dist < 0.1) {
           rt.mode = 'idle';
           rt.timer = 1.5 + rand(i * 7 + Math.floor(t)) * 4.5;
         } else {
@@ -518,9 +570,28 @@ export const AnimalLife: React.FC<{ buildings: CityBuilding[]; reducedMotion: bo
           diff = Math.atan2(Math.sin(diff), Math.cos(diff));
           rt.heading += diff * Math.min(1, dt * 4);
           if (Math.abs(diff) < 0.9) {
-            rt.pos.x += Math.sin(rt.heading) * speed * dt;
-            rt.pos.z += Math.cos(rt.heading) * speed * dt;
-            moving = true;
+            const prevX = rt.pos.x;
+            const prevZ = rt.pos.z;
+            const intended = speed * dt;
+            rt.pos.x += Math.sin(rt.heading) * intended;
+            rt.pos.z += Math.cos(rt.heading) * intended;
+            resolvePointAgainstWorld(world, rt.pos, radius, {
+              includeDynamicCars: true,
+              skipLowProps,
+            });
+            clampToDistrictOrLand(world, rt.pos, 0.28);
+            const moved = Math.hypot(rt.pos.x - prevX, rt.pos.z - prevZ);
+            if (moved < intended * 0.28) {
+              // Steer away cleanly when encountering a wall, tree, lamp, or vehicle
+              if (!pickWaypoint(def, rt.pos, world, radius, i * 131 + Math.floor(t * 3), rt.target)) {
+                rt.mode = 'idle';
+                rt.timer = 1.2;
+              } else {
+                rt.heading += (i % 2 === 0 ? 1 : -1) * 0.9;
+              }
+            } else {
+              moving = true;
+            }
           }
         }
       } else if (rt.mode === 'petted') {
@@ -548,56 +619,58 @@ export const AnimalLife: React.FC<{ buildings: CityBuilding[]; reducedMotion: bo
         }
       }
 
+      if (rt.mode !== 'scatter') {
+        resolvePointAgainstWorld(world, rt.pos, radius, {
+          includeDynamicCars: true,
+          skipLowProps,
+        });
+        clampToDistrictOrLand(world, rt.pos, 0.28);
+      }
+
+      liveActorRegistry.upsert(
+        def.id,
+        'animal',
+        rt.pos.x,
+        rt.pos.z,
+        radius,
+        rt.mode !== 'scatter'
+      );
+
       g.position.set(rt.pos.x, rt.pos.y + lift, rt.pos.z);
       g.rotation.y = rt.heading;
 
-      if (anyRealAnimal && speciesAvail[def.species]) {
-        const nextIntent: RigClipIntent =
-          rt.mode === 'scatter' ? 'fly' : rt.mode === 'walk' ? 'walk' : 'idle';
-        if (clipIntentsRef.current[i] !== nextIntent) {
-          clipIntentsRef.current[i] = nextIntent;
-          clipsChanged = true;
+      if (def.species === 'cat') {
+        const cs = catAnimRef.current[i];
+        cs.mode = moving ? 'walk' : rt.mode === 'petted' ? 'petted' : 'idle';
+        if (!reducedMotion && moving) {
+          cs.trotPhase = (cs.trotPhase + dt * (speed * 4.1)) % 1;
+        }
+      } else if (def.species === 'pigeon') {
+        const ps = pigeonAnimRef.current[i];
+        ps.mode = rt.mode === 'scatter' ? 'fly' : moving ? 'walk' : 'idle';
+        if (!reducedMotion && moving) {
+          ps.phase += dt * 14.5;
+        }
+      } else if (def.species === 'cow') {
+        const ks = cowAnimRef.current[i];
+        ks.mode = moving ? 'walk' : rt.mode === 'petted' ? 'petted' : 'idle';
+        if (!reducedMotion && moving) {
+          ks.phase += dt * (speed * 22);
+        }
+      } else if (def.species === 'dog') {
+        const ds = dogAnimRef.current[i];
+        ds.mode = moving ? 'walk' : rt.mode === 'petted' ? 'petted' : 'idle';
+        if (!reducedMotion && moving) {
+          ds.phase += dt * (speed * 18);
+        }
+      } else if (def.species === 'goat') {
+        const gs = goatAnimRef.current[i];
+        gs.mode = moving ? 'walk' : rt.mode === 'petted' ? 'petted' : 'idle';
+        if (!reducedMotion && moving) {
+          gs.phase += dt * (speed * 20);
         }
       }
 
-      const cycle = t * (speed * 9 + 3) + rt.phase;
-      const swing = moving ? 0.55 : 0;
-      parts.legs.forEach((leg, k) => {
-        if (def.species === 'pigeon') {
-          leg.rotation.x = rt.mode === 'scatter' ? 0.9 : Math.sin(cycle * 1.4 + (k % 2) * Math.PI) * (moving ? 0.7 : 0);
-        } else {
-          const phaseOffset = k < 2 ? 0 : Math.PI;
-          leg.rotation.x = Math.sin(cycle + phaseOffset) * swing;
-        }
-      });
-      if (parts.body) {
-        parts.body.position.y = def.species === 'pigeon' ? 0.078 : parts.body.position.y;
-        if (moving && def.species !== 'pigeon') parts.body.rotation.z = Math.sin(cycle) * 0.025;
-        else parts.body.rotation.z *= 0.9;
-        const purr = rt.mode === 'petted' && def.species === 'cat' ? 1 + Math.sin(t * 38) * 0.012 : 1;
-        parts.body.scale.y = purr;
-      }
-      if (parts.head) {
-        if (def.species === 'pigeon') {
-          parts.head.position.z = 0.058 + (moving ? Math.sin(cycle * 2.8) * 0.01 : 0);
-          parts.head.rotation.x = rt.mode === 'idle' ? Math.max(0, Math.sin(t * 1.3 + rt.phase) - 0.6) * 1.6 : 0;
-        } else {
-          const grazing = (def.species === 'cow' || def.species === 'goat') && rt.mode === 'idle';
-          const targetX = grazing ? 0.75 : rt.mode === 'petted' ? 0.2 : Math.sin(t * 0.7 + rt.phase) * 0.06;
-          parts.head.rotation.x += (targetX - parts.head.rotation.x) * Math.min(1, dt * 3);
-          parts.head.rotation.y = rt.mode === 'idle' ? Math.sin(t * 0.5 + rt.phase) * 0.25 : 0;
-        }
-      }
-      if (parts.tail) {
-        const wag = def.species === 'dog' ? (rt.mode === 'petted' ? 18 : 3.2) : 1.4;
-        const amp = def.species === 'dog' ? (rt.mode === 'petted' ? 0.7 : 0.3) : 0.18;
-        parts.tail.rotation.y = Math.sin(t * wag + rt.phase) * amp;
-      }
-      parts.wings.forEach((w, k) => {
-        const flapping = rt.mode === 'scatter';
-        const a = flapping ? Math.sin(t * 22 + k) * 0.9 : 0.05;
-        w.rotation.z = (k === 0 ? 1 : -1) * (flapping ? 0.7 + a : 0.05);
-      });
       if (parts.hearts) {
         const show = rt.mode === 'petted';
         parts.hearts.visible = show;
@@ -611,9 +684,6 @@ export const AnimalLife: React.FC<{ buildings: CityBuilding[]; reducedMotion: bo
         }
       }
     });
-    if (anyRealAnimal && clipsChanged) {
-      setClipStates([...clipIntentsRef.current]);
-    }
   });
 
   return (
@@ -634,22 +704,48 @@ export const AnimalLife: React.FC<{ buildings: CityBuilding[]; reducedMotion: bo
               <circleGeometry args={[def.species === 'cow' ? 0.3 : def.species === 'pigeon' ? 0.05 : 0.12, 14]} />
               <meshBasicMaterial color="#0A1016" transparent opacity={0.28} depthWrite={false} />
             </mesh>
-            {speciesAvail[def.species] ? (
-              <AnimatedGlbActor
-                id={def.species}
-                activeClip={clipStates[i] ?? 'idle'}
+            {def.species === 'cat' ? (
+              <UploadedCatModel
+                skin={def.catSkin ?? 'sumpi'}
+                animStateRef={catAnimRef}
+                actorIndex={i}
+                actorSeed={i * 1.73}
                 reducedMotion={reducedMotion}
-                scale={1 / scale}
-                fallback={
-                  def.species === 'pigeon' ? (
-                    <Pigeon coat={def.coat} accent={def.accent} />
-                  ) : (
-                    <Quadruped species={def.species} coat={def.coat} accent={def.accent} />
-                  )
-                }
+                fallback={<Quadruped species="cat" coat={def.coat} accent={def.accent} />}
               />
             ) : def.species === 'pigeon' ? (
-              <Pigeon coat={def.coat} accent={def.accent} />
+              <UploadedPigeonModel
+                animStateRef={pigeonAnimRef}
+                actorIndex={i}
+                actorSeed={i * 2.11}
+                reducedMotion={reducedMotion}
+                fallback={<Pigeon coat={def.coat} accent={def.accent} />}
+              />
+            ) : def.species === 'cow' ? (
+              <UploadedCowModel
+                animStateRef={cowAnimRef}
+                actorIndex={i}
+                actorSeed={i * 1.91}
+                reducedMotion={reducedMotion}
+                fallback={<Quadruped species="cow" coat={def.coat} accent={def.accent} />}
+              />
+            ) : def.species === 'dog' ? (
+              <UploadedDogModel
+                animStateRef={dogAnimRef}
+                actorIndex={i}
+                actorSeed={i * 1.63}
+                reducedMotion={reducedMotion}
+                fallback={<Quadruped species="dog" coat={def.coat} accent={def.accent} />}
+              />
+            ) : def.species === 'goat' ? (
+              <UploadedGoatModel
+                animStateRef={goatAnimRef}
+                actorIndex={i}
+                actorSeed={i * 1.77}
+                coatTint={def.id === 'goat-2' ? '#C9A984' : def.id === 'goat-3' ? '#F3ECE0' : undefined}
+                reducedMotion={reducedMotion}
+                fallback={<Quadruped species="goat" coat={def.coat} accent={def.accent} />}
+              />
             ) : (
               <Quadruped species={def.species} coat={def.coat} accent={def.accent} />
             )}

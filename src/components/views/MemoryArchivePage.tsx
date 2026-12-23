@@ -85,7 +85,7 @@ export const MemoryArchivePage: React.FC = () => {
   return (
     <section
       aria-label="Memory Archive"
-      className="diary-scroll fixed inset-0 z-25 overflow-y-auto bg-midnight/95 px-4 pt-20 pb-20 backdrop-blur-md sm:px-8"
+      className="diary-scroll fixed inset-0 z-25 overflow-y-auto bg-midnight/95 px-4 pt-28 pb-20 backdrop-blur-md sm:px-8 md:pt-20"
     >
       <div className="mx-auto max-w-5xl space-y-8">
         {/* Editorial Header */}

@@ -1,7 +1,8 @@
 import React from 'react';
-import { Html } from '@react-three/drei';
+import { CityHtml as Html } from '@/components/city/CityHtml';
 import type { ThreeEvent } from '@react-three/fiber';
 import { DISTRICT_BY_ID } from '@/config/cityDistricts';
+import { resolveSceneItemTransform, type SceneItemTransform } from '@/config/worldElementsRegistry';
 import type { CityBuilding, CityLandmark } from '@/lib/api/types';
 
 interface UnfinishedProps {
@@ -144,22 +145,26 @@ const ModularUnfinishedBuilding: React.FC<UnfinishedProps> = ({
 
 interface LayerProps {
   themeMode?: 'dark' | 'light';
+  showLabels?: boolean;
   buildings: CityBuilding[];
   landmarks: CityLandmark[];
   selectedMemoryId: string | null;
   hoveredBuildingId: string | null;
   matchedMemoryIds: Set<string> | null;
+  sceneTransforms?: Record<string, SceneItemTransform>;
   onSelect: (memoryId: string) => void;
   onHover: (buildingId: string | null) => void;
 }
 
 export const UnfinishedAndLandmarksLayer: React.FC<LayerProps> = ({
   themeMode = 'dark',
+  showLabels = true,
   buildings,
   landmarks,
   selectedMemoryId,
   hoveredBuildingId,
   matchedMemoryIds,
+  sceneTransforms,
   onSelect,
   onHover,
 }) => {
@@ -182,8 +187,15 @@ export const UnfinishedAndLandmarksLayer: React.FC<LayerProps> = ({
       ))}
 
       {/* Admin Annual City Landmarks */}
-      {landmarks.map((lm) => (
-        <group key={lm.id} position={[lm.posX, 0.28, lm.posZ]}>
+      {landmarks.map((lm) => {
+        const tf = resolveSceneItemTransform(sceneTransforms, `landmark-${lm.id}`, lm.posX, lm.posZ);
+        return (
+        <group
+          key={lm.id}
+          position={[tf.x, 0.28, tf.z]}
+          rotation={[0, tf.rotation, 0]}
+          scale={tf.scale}
+        >
           <mesh position={[0, 0.2, 0]} receiveShadow>
             <cylinderGeometry args={[1.15, 1.35, 0.4, 8]} />
             <meshStandardMaterial color={isLight ? '#7B8A96' : '#253440'} />
@@ -206,15 +218,18 @@ export const UnfinishedAndLandmarksLayer: React.FC<LayerProps> = ({
             intensity={isLight ? 0.65 : 2.2}
             distance={9}
           />
-          <Html position={[0, 3.4, 0]} center style={{ pointerEvents: 'none' }}>
-            <div className="diary-card rounded-full px-3 py-1 whitespace-nowrap">
-              <span className="font-serif-editorial text-xs text-gold">
-                {lm.title} ({DISTRICT_BY_ID[lm.districtId]?.name})
-              </span>
-            </div>
-          </Html>
+          {showLabels && (
+            <Html position={[0, 3.4, 0]} center style={{ pointerEvents: 'none' }}>
+              <div className="diary-card rounded-full px-3 py-1 whitespace-nowrap">
+                <span className="font-serif-editorial text-xs text-gold">
+                  {lm.title} ({DISTRICT_BY_ID[lm.districtId]?.name})
+                </span>
+              </div>
+            </Html>
+          )}
         </group>
-      ))}
+        );
+      })}
     </group>
   );
 };

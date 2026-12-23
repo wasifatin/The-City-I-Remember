@@ -13,6 +13,7 @@ import type { DistrictId, MemoryCategory } from '@/lib/api/types';
 
 export const AccessibleCityListView: React.FC = () => {
   const {
+    enteredCity,
     listViewOpen,
     setListViewOpen,
     webglFallbackReason,
@@ -44,12 +45,12 @@ export const AccessibleCityListView: React.FC = () => {
     });
   }, [buildings, query, districtFilter, categoryFilter]);
 
-  if (!listViewOpen) return null;
+  if (!listViewOpen || !enteredCity) return null;
 
   return (
     <section
       aria-labelledby="list-view-heading"
-      className="fixed inset-0 z-20 overflow-y-auto bg-midnight/96 px-4 pt-24 pb-20 backdrop-blur-md"
+      className="diary-scroll fixed inset-0 z-20 overflow-y-auto bg-midnight/96 px-4 pt-28 pb-20 backdrop-blur-md md:pt-20"
     >
       <div className="mx-auto max-w-5xl space-y-6">
         {webglFallbackReason && (

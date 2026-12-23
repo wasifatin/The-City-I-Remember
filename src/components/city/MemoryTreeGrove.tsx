@@ -1,8 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
-import { Html } from '@react-three/drei';
+import { CityHtml as Html } from '@/components/city/CityHtml';
 import * as THREE from 'three';
 import { DISTRICT_FOOTPRINTS } from '@/config/cityDistricts';
+import { createCityTextureSet } from '@/components/city/cityTextures';
+import { usePbrMaterial } from '@/components/city/pbrMaterials';
+import { TexturedPlotIslandMesh } from '@/components/city/TexturedPlotAndBridge';
+import { resolveSceneItemTransform, type SceneItemTransform } from '@/config/worldElementsRegistry';
 import { hashString, createSeededRng } from '@/lib/cityLayout';
 import type { CityBuilding } from '@/lib/api/types';
 
@@ -13,6 +17,7 @@ interface MemoryTreeGroveProps {
   treeIsPublic: boolean;
   walkingTree: boolean;
   reducedMotion: boolean;
+  sceneTransforms?: Record<string, SceneItemTransform>;
   onStopWalk: () => void;
   onSelectMemory: (memoryId: string) => void;
 }
@@ -44,10 +49,51 @@ export const MemoryTreeGrove: React.FC<MemoryTreeGroveProps> = ({
   treeIsPublic,
   walkingTree,
   reducedMotion,
+  sceneTransforms,
   onStopWalk,
   onSelectMemory,
 }) => {
+  const isLight = themeMode === 'light';
   const groveFp = DISTRICT_FOOTPRINTS.grove;
+  const textures = useMemo(() => createCityTextureSet(), []);
+  useEffect(() => () => textures?.dispose(), [textures]);
+
+  const pbrMasonryMat = usePbrMaterial('tex-brick', {
+    color: isLight ? '#8E9CA8' : '#657380',
+    roughness: 0.88,
+    repeat: [6, 1],
+    macroNoise: true,
+    macroStrength: 0.08,
+  });
+  const pbrCobbleMat = usePbrMaterial('tex-cobblestone', {
+    color: isLight ? '#C8D1D9' : '#95A4B2',
+    roughness: 0.84,
+    metalness: 0.04,
+    worldSpaceUv: true,
+    worldUvScale: 0.34,
+    macroNoise: true,
+    macroStrength: 0.09,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const pbrGrassMat = usePbrMaterial('tex-grass', {
+    color: isLight ? '#C9DFBE' : '#8BA886',
+    roughness: 0.96,
+    skipRoughnessMap: true,
+    normalScale: 0.28,
+    envMapIntensity: 0.22,
+    worldSpaceUv: true,
+    worldUvScale: 0.42,
+    macroNoise: true,
+    macroStrength: 0.08,
+  });
+  const pbrBarkMat = usePbrMaterial('tex-wood', {
+    color: '#6D4E3B',
+    roughness: 0.9,
+    repeat: [2, 2],
+  });
+
   const leavesRef = useRef<THREE.InstancedMesh>(null);
   const fruitRef = useRef<THREE.Group>(null);
   const treeGroupRef = useRef<THREE.Group>(null);
@@ -174,76 +220,115 @@ export const MemoryTreeGrove: React.FC<MemoryTreeGroveProps> = ({
 
   const hoveredLeaf = hoveredLeafIdx !== null ? treeLayout.leaves[hoveredLeafIdx] : null;
 
+  const grovePlot = useMemo(
+    () => ({
+      id: 'grove',
+      name: 'The Grove',
+      centerX: groveFp.centerX,
+      centerZ: groveFp.centerZ,
+      radius: groveFp.radius,
+      accentColor: '#9BBAA8',
+      lightColor: '#D6B574',
+      subtitle: 'Sanctuary grove of living memory trees',
+      createdAt: '2026-01-01T00:00:00.000Z',
+    }),
+    [groveFp.centerX, groveFp.centerZ, groveFp.radius]
+  );
+
+  const groveMaterials = useMemo(
+    () => ({
+      masonryMat: pbrMasonryMat,
+      cobbleMat: pbrCobbleMat,
+      grassMat: pbrGrassMat,
+      masonryFallbackMap: textures?.masonryMap ?? null,
+      cobbleFallbackMap: textures?.cobbleMap ?? null,
+    }),
+    [pbrMasonryMat, pbrCobbleMat, pbrGrassMat, textures]
+  );
+
+  const treeTf = resolveSceneItemTransform(
+    sceneTransforms,
+    'grove-tree',
+    groveFp.centerX,
+    groveFp.centerZ,
+    0,
+    1
+  );
+
   return (
-    <group position={[groveFp.centerX, 0, groveFp.centerZ]}>
-      {/* Grove Shoreline Sanctuary Island — Smooth Terraced Masonry & Sakura Koi Pond */}
-      <mesh position={[0, -0.06, 0]} receiveShadow>
-        <cylinderGeometry args={[groveFp.radius + 0.55, groveFp.radius + 1.0, 0.34, 24]} />
-        <meshStandardMaterial color={themeMode === 'light' ? '#798996' : '#455461'} roughness={0.88} />
-      </mesh>
-      <mesh position={[0, 0.16, 0]} receiveShadow>
-        <cylinderGeometry args={[groveFp.radius, groveFp.radius + 0.25, 0.24, 24]} />
-        <meshStandardMaterial color={themeMode === 'light' ? '#A6B5C1' : '#677785'} roughness={0.84} />
-      </mesh>
-      <mesh position={[0, 0.285, 0]} rotation={[-Math.PI / 2, 0, 0]} renderOrder={2}>
-        <ringGeometry args={[groveFp.radius - 0.16, groveFp.radius - 0.03, 48]} />
-        <meshBasicMaterial color="#9BBAA8" transparent opacity={0.45} depthWrite={false} />
-      </mesh>
-      {/* Glowing Turquoise Sanctuary Pond beside the Hero Tree */}
-      <mesh position={[-2.1, 0.292, -1.2]} rotation={[-Math.PI / 2, 0, 0]} renderOrder={3}>
-        <circleGeometry args={[1.45, 32]} />
-        <meshStandardMaterial
-          color="#3A9BB8"
-          emissive="#1C6D88"
-          emissiveIntensity={themeMode === 'light' ? 0.25 : 0.85}
-          roughness={0.18}
-          polygonOffset
-          polygonOffsetFactor={-2}
-          polygonOffsetUnits={-2}
-        />
-      </mesh>
+    <TexturedPlotIslandMesh
+      plot={grovePlot}
+      isLight={isLight}
+      showDefaultGreenery
+      greeneryDensity="grove"
+      materials={groveMaterials}
+    >
+      {/* Stone-rimmed Tranquil Koi Reflection Pond */}
+      <group position={[-2.2, 0.305, -2.1]}>
+        <mesh rotation={[-Math.PI / 2, 0, 0]} renderOrder={3}>
+          <circleGeometry args={[1.08, 32]} />
+          <meshStandardMaterial
+            color="#368FA9"
+            emissive="#195F78"
+            emissiveIntensity={isLight ? 0.22 : 0.78}
+            roughness={0.18}
+            polygonOffset
+            polygonOffsetFactor={-2}
+            polygonOffsetUnits={-2}
+          />
+        </mesh>
+        <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, 0.03, 0]} material={pbrMasonryMat ?? undefined}>
+          <torusGeometry args={[1.08, 0.08, 8, 32]} />
+          {!pbrMasonryMat && <meshStandardMaterial color="#8795A2" roughness={0.85} />}
+        </mesh>
+      </group>
 
-      <group ref={treeGroupRef} position={[0, 0.28, 0]}>
-        {/* Sculpted flared banyan / cherry trunk & forked main boughs */}
-        <mesh position={[0, 0.65, 0]} castShadow>
-          <cylinderGeometry args={[0.22, 0.52, 1.38, 22]} />
-          <meshStandardMaterial color="#594031" roughness={0.9} />
+      <group
+        ref={treeGroupRef}
+        position={[treeTf.x - groveFp.centerX, 0.295, treeTf.z - groveFp.centerZ]}
+        rotation={[0, treeTf.rotation, 0]}
+        scale={treeTf.scale}
+      >
+        {/* Sculpted textured gnarled trunk & forked main boughs */}
+        <mesh position={[0, 0.62, 0]} castShadow material={pbrBarkMat ?? undefined}>
+          <cylinderGeometry args={[0.19, 0.44, 1.32, 16]} />
+          {!pbrBarkMat && <meshStandardMaterial color="#594031" roughness={0.9} />}
         </mesh>
-        <mesh position={[-0.36, 1.48, 0.22]} rotation={[0.25, 0, 0.42]} castShadow>
-          <cylinderGeometry args={[0.1, 0.17, 0.95, 16]} />
-          <meshStandardMaterial color="#594031" roughness={0.9} />
+        <mesh position={[-0.32, 1.4, 0.2]} rotation={[0.25, 0, 0.42]} castShadow material={pbrBarkMat ?? undefined}>
+          <cylinderGeometry args={[0.085, 0.15, 0.88, 12]} />
+          {!pbrBarkMat && <meshStandardMaterial color="#594031" roughness={0.9} />}
         </mesh>
-        <mesh position={[0.38, 1.48, -0.18]} rotation={[-0.22, 0, -0.42]} castShadow>
-          <cylinderGeometry args={[0.1, 0.17, 0.95, 16]} />
-          <meshStandardMaterial color="#594031" roughness={0.9} />
+        <mesh position={[0.34, 1.4, -0.16]} rotation={[-0.22, 0, -0.42]} castShadow material={pbrBarkMat ?? undefined}>
+          <cylinderGeometry args={[0.085, 0.15, 0.88, 12]} />
+          {!pbrBarkMat && <meshStandardMaterial color="#594031" roughness={0.9} />}
         </mesh>
-        <mesh position={[0.04, 1.54, 0.08]} rotation={[0.14, 0, -0.1]} castShadow>
-          <cylinderGeometry args={[0.12, 0.19, 1.02, 16]} />
-          <meshStandardMaterial color="#594031" roughness={0.9} />
+        <mesh position={[0.04, 1.46, 0.06]} rotation={[0.14, 0, -0.1]} castShadow material={pbrBarkMat ?? undefined}>
+          <cylinderGeometry args={[0.1, 0.17, 0.96, 12]} />
+          {!pbrBarkMat && <meshStandardMaterial color="#594031" roughness={0.9} />}
         </mesh>
 
-        {/* Lush multi-cluster organic Cherry-Blossom Canopy */}
+        {/* Botanical faceted foliage clusters blending naturally with Grove oak & autumn trees */}
         {[
-          [0, 2.52, 0, 0.98, '#EA9CB6', '#A85272', 0.26],
-          [-0.82, 2.2, 0.44, 0.72, '#F2ADC4', '#A85272', 0.22],
-          [0.82, 2.18, -0.34, 0.7, '#DF89A6', '#9C4B68', 0.2],
-          [0.36, 2.38, 0.64, 0.64, '#EEA2BC', '#A85272', 0.22],
-          [-0.44, 2.36, -0.58, 0.62, '#E591AE', '#9C4B68', 0.2],
-          [0.08, 2.98, -0.12, 0.68, '#F6B8CD', '#A85272', 0.25],
-          [-0.58, 2.74, 0.14, 0.56, '#F4B0C6', '#A85272', 0.22],
-          [0.62, 2.68, 0.22, 0.54, '#E897B2', '#9C4B68', 0.22],
+          [0, 2.38, 0, 0.78, '#6B9962', '#324E2E', 0.16],
+          [-0.68, 2.08, 0.36, 0.58, '#81AB6D', '#3D5C36', 0.14],
+          [0.68, 2.06, -0.3, 0.56, '#D48A5A', '#733D22', 0.16],
+          [0.32, 2.24, 0.54, 0.52, '#78A367', '#395532', 0.14],
+          [-0.38, 2.22, -0.48, 0.5, '#C97B4F', '#6B361D', 0.14],
+          [0.06, 2.78, -0.08, 0.54, '#88B472', '#42643A', 0.16],
         ].map(([cx, cy, cz, r, col, em, ei], idx) => (
           <mesh
             key={idx}
             position={[Number(cx), Number(cy), Number(cz)]}
+            rotation={[idx * 0.4, idx * 0.7, idx * 0.2]}
             scale={[growProgress, growProgress, growProgress]}
+            castShadow
           >
-            <sphereGeometry args={[Number(r), 22, 16]} />
+            <dodecahedronGeometry args={[Number(r), 1]} />
             <meshStandardMaterial
               color={String(col)}
               emissive={String(em)}
               emissiveIntensity={Number(ei)}
-              roughness={0.8}
+              roughness={0.86}
             />
           </mesh>
         ))}
@@ -353,6 +438,6 @@ export const MemoryTreeGrove: React.FC<MemoryTreeGroveProps> = ({
           </Html>
         )}
       </group>
-    </group>
+    </TexturedPlotIslandMesh>
   );
 };

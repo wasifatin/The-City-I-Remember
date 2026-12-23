@@ -1,4 +1,4 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
@@ -6,94 +6,29 @@ import {
   type WeatherAtmospherePreset,
   type WeatherCategory,
 } from '@/config/weatherConfig';
+import {
+  getEnvironmentPreset,
+  type EnvironmentPresetId,
+} from '@/config/environmentPresets';
 import { getSunDirectionForHdri, resolveHdriMood } from '@/components/city/RealismKit';
 import { ASSET_BUDGETS } from '@/config/assetManifest';
 import { qualityTier, useQualityTier } from '@/lib/qualityTier';
 
-const LIGHT_MODE_ATMOSPHERE: Record<
+const DAY_WEATHER_TINTS: Record<
   WeatherCategory,
-  {
-    bgColor: string;
-    fogColor: string;
-    ambientColor: string;
-    ambientIntensity: number;
-    keyLightColor: string;
-    keyLightIntensity: number;
-    hemiSky: string;
-    hemiGround: string;
-    hemiIntensity: number;
-  }
+  { bg: string; fog: string; sun: string; sunScale: number }
 > = {
-  happiness: {
-    bgColor: '#D6E8F2',
-    fogColor: '#DCEBF4',
-    ambientColor: '#FFF4DC',
-    ambientIntensity: 0.92,
-    keyLightColor: '#FFF1CF',
-    keyLightIntensity: 1.95,
-    hemiSky: '#DCF0FF',
-    hemiGround: '#8B9A9E',
-    hemiIntensity: 0.88,
-  },
-  nostalgia: {
-    bgColor: '#EADACA',
-    fogColor: '#EFE1D2',
-    ambientColor: '#FDE8C8',
-    ambientIntensity: 0.88,
-    keyLightColor: '#FAD7A2',
-    keyLightIntensity: 1.78,
-    hemiSky: '#F7E7D2',
-    hemiGround: '#8C8173',
-    hemiIntensity: 0.82,
-  },
-  sadness: {
-    bgColor: '#BCCAD4',
-    fogColor: '#C5D2DC',
-    ambientColor: '#DCE5EC',
-    ambientIntensity: 0.84,
-    keyLightColor: '#E5EEF5',
-    keyLightIntensity: 1.38,
-    hemiSky: '#D2DFE8',
-    hemiGround: '#72808C',
-    hemiIntensity: 0.8,
-  },
-  hope: {
-    bgColor: '#E8DFEB',
-    fogColor: '#ECE4F0',
-    ambientColor: '#FDE6DA',
-    ambientIntensity: 0.9,
-    keyLightColor: '#FFE0CB',
-    keyLightIntensity: 1.82,
-    hemiSky: '#F3E5EE',
-    hemiGround: '#898691',
-    hemiIntensity: 0.84,
-  },
-  peace: {
-    bgColor: '#D5E5EE',
-    fogColor: '#DDEBF3',
-    ambientColor: '#F2F6EC',
-    ambientIntensity: 0.9,
-    keyLightColor: '#FFF5DF',
-    keyLightIntensity: 1.85,
-    hemiSky: '#DDF0FC',
-    hemiGround: '#7F939C',
-    hemiIntensity: 0.86,
-  },
-  mixed: {
-    bgColor: '#DCE2EB',
-    fogColor: '#E2E7F0',
-    ambientColor: '#F2EAF4',
-    ambientIntensity: 0.88,
-    keyLightColor: '#FCE8D2',
-    keyLightIntensity: 1.72,
-    hemiSky: '#E6E9F5',
-    hemiGround: '#828794',
-    hemiIntensity: 0.82,
-  },
+  happiness: { bg: '#CFE4F2', fog: '#DDECF5', sun: '#FFF2D0', sunScale: 1.04 },
+  nostalgia: { bg: '#E3D9CB', fog: '#ECE3D6', sun: '#F9D8A4', sunScale: 0.96 },
+  sadness: { bg: '#BAC9D4', fog: '#C8D4DD', sun: '#DCE6EE', sunScale: 0.78 },
+  hope: { bg: '#E1DDEA', fog: '#EBE6F2', sun: '#FFE1CE', sunScale: 0.98 },
+  peace: { bg: '#C9DFEE', fog: '#DCEBF4', sun: '#FFF4DC', sunScale: 1.0 },
+  mixed: { bg: '#D2DCE6', fog: '#DFE6EF', sun: '#FBE8D2', sunScale: 0.94 },
 };
 
 interface CityAtmosphereProps {
   themeMode?: 'dark' | 'light';
+  presetId?: EnvironmentPresetId;
   enteredCity: boolean;
   reducedMotion: boolean;
   weatherEnabled: boolean;
@@ -109,6 +44,7 @@ interface CityAtmosphereProps {
 
 export const CityAtmosphere: React.FC<CityAtmosphereProps> = ({
   themeMode = 'dark',
+  presetId = 'city-default',
   enteredCity,
   reducedMotion,
   weatherEnabled,
@@ -121,59 +57,80 @@ export const CityAtmosphere: React.FC<CityAtmosphereProps> = ({
   shadowMapSize = 2048,
   onLowFpsTrigger,
 }) => {
-  const { scene } = useThree();
-  const activePreset = weatherEnabled ? weatherPreset : WEATHER_PRESETS.peace;
+  const { gl, scene } = useThree();
+  const activeWeather = weatherEnabled ? weatherPreset : WEATHER_PRESETS.peace;
   const isLight = themeMode === 'light';
   const { tier } = useQualityTier();
   const isRealistic = tier === 'realistic';
+  const preset = useMemo(() => getEnvironmentPreset(presetId), [presetId]);
+  const lightingCfg = isLight ? preset.day : preset.night;
+
   const mood = useMemo(
     () =>
       resolveHdriMood({
         isLight,
-        weatherId: activePreset.id,
+        weatherId: activeWeather.id,
         timeTravelActive,
         timeTravelMidYear,
       }),
-    [isLight, activePreset.id, timeTravelActive, timeTravelMidYear]
+    [isLight, activeWeather.id, timeTravelActive, timeTravelMidYear]
   );
-  const targetSunPos = useMemo(
-    () =>
-      new THREE.Vector3(
-        ...(isRealistic ? getSunDirectionForHdri(mood) : ([32, 42, 26] as [number, number, number]))
-      ),
-    [isRealistic, mood]
-  );
-  const lightPalette = LIGHT_MODE_ATMOSPHERE[activePreset.id] ?? LIGHT_MODE_ATMOSPHERE.peace;
+
+  const weatherTint = DAY_WEATHER_TINTS[activeWeather.id] ?? DAY_WEATHER_TINTS.peace;
+  const targetSunPos = useMemo(() => {
+    if (presetId !== 'city-default') {
+      return new THREE.Vector3(...lightingCfg.sunPosition);
+    }
+    if (isRealistic) {
+      return new THREE.Vector3(...getSunDirectionForHdri(mood));
+    }
+    return new THREE.Vector3(...lightingCfg.sunPosition);
+  }, [presetId, lightingCfg.sunPosition, isRealistic, mood]);
 
   const ambientRef = useRef<THREE.AmbientLight>(null);
   const hemiRef = useRef<THREE.HemisphereLight>(null);
   const keyLightRef = useRef<THREE.DirectionalLight>(null);
+  const rimLightRef = useRef<THREE.DirectionalLight>(null);
   const starsRef = useRef<THREE.Points>(null);
   const rainRef = useRef<THREE.Points>(null);
   const lanternsRef = useRef<THREE.Group>(null);
+  const skyUniformsRef = useRef({
+    uZenith: { value: new THREE.Color(lightingCfg.skyZenith) },
+    uHorizon: { value: new THREE.Color(lightingCfg.skyHorizon) },
+    uGlowColor: { value: new THREE.Color(isLight ? '#FFF1CE' : '#73A7C9') },
+    uGlowStrength: { value: isLight ? 0.24 : 0.16 },
+  });
 
-  const bgColorRef = useRef(new THREE.Color(isLight ? lightPalette.bgColor : '#101820'));
+  const bgColorRef = useRef(new THREE.Color(lightingCfg.bgColor));
   const targetBgColor = useMemo(() => new THREE.Color(), []);
   const targetFogColor = useMemo(() => new THREE.Color(), []);
   const targetAmbColor = useMemo(() => new THREE.Color(), []);
   const targetKeyColor = useMemo(() => new THREE.Color(), []);
+  const targetRimColor = useMemo(() => new THREE.Color(), []);
   const targetHemiSky = useMemo(() => new THREE.Color(), []);
   const targetHemiGround = useMemo(() => new THREE.Color(), []);
+  const targetSkyZenith = useMemo(() => new THREE.Color(), []);
+  const targetSkyHorizon = useMemo(() => new THREE.Color(), []);
+  const targetSkyGlow = useMemo(() => new THREE.Color(), []);
   const vintageTint = useMemo(() => new THREE.Color('#F2C57C'), []);
   const vintageFog = useMemo(() => new THREE.Color('#232024'), []);
   const modernTint = useMemo(() => new THREE.Color('#D5E3EE'), []);
+  const weatherBgMix = useMemo(() => new THREE.Color(), []);
 
-  // Rolling FPS tracker for automatic low-FPS particle fallback (<24fps for 3+ seconds)
+  // Rolling FPS tracker for automatic low-FPS fallback (>22ms for 3+ seconds)
   const lowFpsAccumRef = useRef(0);
   const triggeredFallbackRef = useRef(false);
 
+  const skyGeo = useMemo(() => new THREE.SphereGeometry(148, 32, 18), []);
+  useEffect(() => () => skyGeo.dispose(), [skyGeo]);
+
   const starPositions = useMemo(() => {
-    const count = 200;
+    const count = 240;
     const arr = new Float32Array(count * 3);
     for (let i = 0; i < count; i += 1) {
-      arr[i * 3] = (Math.random() - 0.5) * 110;
-      arr[i * 3 + 1] = 8 + Math.random() * 24;
-      arr[i * 3 + 2] = (Math.random() - 0.5) * 110;
+      arr[i * 3] = (Math.random() - 0.5) * 116;
+      arr[i * 3 + 1] = 10 + Math.random() * 26;
+      arr[i * 3 + 2] = (Math.random() - 0.5) * 116;
     }
     return arr;
   }, []);
@@ -202,7 +159,6 @@ export const CityAtmosphere: React.FC<CityAtmosphereProps> = ({
   );
 
   useFrame((state, delta) => {
-    // Auto downgrade realistic tier & particle effects when frame time stays > 22 ms for 3+ seconds
     const downgradeSec = ASSET_BUDGETS.downgradeFrameMsThreshold / 1000;
     const sustainedSec = ASSET_BUDGETS.downgradeSustainedMs / 1000;
     if (enteredCity && !triggeredFallbackRef.current && delta > downgradeSec && delta < 0.5) {
@@ -220,53 +176,64 @@ export const CityAtmosphere: React.FC<CityAtmosphereProps> = ({
       lowFpsAccumRef.current = Math.max(0, lowFpsAccumRef.current - delta * 0.5);
     }
 
-    // Smooth ~2.5s atmosphere interpolation + subtle Time Travel decade tint
-    const alpha = reducedMotion ? 1 : Math.min(1, delta * 1.4);
+    // Smooth cinematic cross-fade between Day/Night & environment presets (~1.6s)
+    const alpha = reducedMotion ? 1 : Math.min(1, delta * 1.6);
 
-    if (isLight) {
-      targetBgColor.set(lightPalette.bgColor);
-      targetFogColor.set(lightPalette.fogColor);
-      targetAmbColor.set(lightPalette.ambientColor);
-      targetKeyColor.set(lightPalette.keyLightColor);
-      targetHemiSky.set(lightPalette.hemiSky);
-      targetHemiGround.set(lightPalette.hemiGround);
-    } else {
-      targetBgColor.set(activePreset.bgColor);
-      targetFogColor.set(activePreset.fogColor);
-      targetAmbColor.set(activePreset.ambientColor);
-      targetKeyColor.set(activePreset.keyLightColor);
-      targetHemiSky.set('#A99CC7');
-      targetHemiGround.set('#121C26');
+    targetBgColor.set(lightingCfg.bgColor);
+    targetFogColor.set(lightingCfg.fogColor);
+    targetAmbColor.set(lightingCfg.ambientColor);
+    targetKeyColor.set(lightingCfg.sunColor);
+    targetRimColor.set(lightingCfg.rimColor);
+    targetHemiSky.set(lightingCfg.hemiSky);
+    targetHemiGround.set(lightingCfg.hemiGround);
+    targetSkyZenith.set(lightingCfg.skyZenith);
+    targetSkyHorizon.set(lightingCfg.skyHorizon);
+    targetSkyGlow.set(isLight ? '#FFF0C8' : preset.id === 'cobblestone-street-night' ? '#D6A15A' : '#6F9FC2');
+
+    // Subtle weather personality without washing out preset identity
+    if (weatherEnabled && activeWeather.id !== 'peace') {
+      if (isLight) {
+        targetBgColor.lerp(weatherBgMix.set(weatherTint.bg), 0.35);
+        targetFogColor.lerp(weatherBgMix.set(weatherTint.fog), 0.35);
+        targetKeyColor.lerp(weatherBgMix.set(weatherTint.sun), 0.3);
+      } else {
+        targetBgColor.lerp(weatherBgMix.set(activeWeather.bgColor), 0.32);
+        targetFogColor.lerp(weatherBgMix.set(activeWeather.fogColor), 0.32);
+        targetKeyColor.lerp(weatherBgMix.set(activeWeather.keyLightColor), 0.28);
+      }
     }
 
     if (timeTravelActive) {
       if (timeTravelMidYear < 2005) {
-        targetKeyColor.lerp(vintageTint, isLight ? 0.22 : 0.35);
-        if (!isLight) targetFogColor.lerp(vintageFog, 0.25);
+        targetKeyColor.lerp(vintageTint, isLight ? 0.22 : 0.34);
+        if (!isLight) targetFogColor.lerp(vintageFog, 0.24);
       } else if (timeTravelMidYear >= 2020) {
-        targetKeyColor.lerp(modernTint, isLight ? 0.2 : 0.3);
+        targetKeyColor.lerp(modernTint, isLight ? 0.18 : 0.26);
       }
     }
 
     bgColorRef.current.lerp(targetBgColor, alpha);
     scene.background = bgColorRef.current;
 
+    gl.toneMappingExposure = THREE.MathUtils.lerp(
+      gl.toneMappingExposure,
+      lightingCfg.exposure,
+      alpha
+    );
+
+    skyUniformsRef.current.uZenith.value.lerp(targetSkyZenith, alpha);
+    skyUniformsRef.current.uHorizon.value.lerp(targetSkyHorizon, alpha);
+    skyUniformsRef.current.uGlowColor.value.lerp(targetSkyGlow, alpha);
+    skyUniformsRef.current.uGlowStrength.value = THREE.MathUtils.lerp(
+      skyUniformsRef.current.uGlowStrength.value,
+      isLight ? 0.22 : 0.15,
+      alpha
+    );
+
     if (scene.fog instanceof THREE.Fog) {
       scene.fog.color.lerp(targetFogColor, alpha);
-      const desiredNear = enteredCity
-        ? isLight
-          ? activePreset.fogNear + 20
-          : activePreset.fogNear
-        : isLight
-          ? 56
-          : 34;
-      const desiredFar = enteredCity
-        ? isLight
-          ? activePreset.fogFar + 34
-          : activePreset.fogFar
-        : isLight
-          ? 138
-          : 88;
+      const desiredNear = enteredCity ? lightingCfg.fogNear : lightingCfg.fogNear + 8;
+      const desiredFar = enteredCity ? lightingCfg.fogFar : lightingCfg.fogFar + 18;
       scene.fog.near = THREE.MathUtils.lerp(scene.fog.near, desiredNear, alpha);
       scene.fog.far = THREE.MathUtils.lerp(scene.fog.far, desiredFar, alpha);
     }
@@ -275,7 +242,7 @@ export const CityAtmosphere: React.FC<CityAtmosphereProps> = ({
       ambientRef.current.color.lerp(targetAmbColor, alpha);
       ambientRef.current.intensity = THREE.MathUtils.lerp(
         ambientRef.current.intensity,
-        isLight ? lightPalette.ambientIntensity : activePreset.ambientIntensity,
+        lightingCfg.ambientIntensity,
         alpha
       );
     }
@@ -285,29 +252,39 @@ export const CityAtmosphere: React.FC<CityAtmosphereProps> = ({
       hemiRef.current.groundColor.lerp(targetHemiGround, alpha);
       hemiRef.current.intensity = THREE.MathUtils.lerp(
         hemiRef.current.intensity,
-        isLight ? lightPalette.hemiIntensity : 0.56,
+        lightingCfg.hemiIntensity,
         alpha
       );
     }
 
     if (keyLightRef.current) {
+      const sunScale = isLight && weatherEnabled ? weatherTint.sunScale : 1;
       keyLightRef.current.color.lerp(targetKeyColor, alpha);
       keyLightRef.current.intensity = THREE.MathUtils.lerp(
         keyLightRef.current.intensity,
-        isLight ? lightPalette.keyLightIntensity : activePreset.keyLightIntensity,
+        lightingCfg.sunIntensity * sunScale,
         alpha
       );
       keyLightRef.current.position.lerp(targetSunPos, alpha);
+    }
+
+    if (rimLightRef.current) {
+      rimLightRef.current.color.lerp(targetRimColor, alpha);
+      rimLightRef.current.intensity = THREE.MathUtils.lerp(
+        rimLightRef.current.intensity,
+        lightingCfg.rimIntensity,
+        alpha
+      );
     }
 
     if (reducedMotion || calmMode || autoLowFpsDisabled) return;
 
     const t = state.clock.elapsedTime;
     if (starsRef.current) {
-      starsRef.current.rotation.y += delta * 0.005;
+      starsRef.current.rotation.y += delta * 0.004;
     }
 
-    if (rainRef.current && weatherEnabled && activePreset.particleKind === 'rain') {
+    if (rainRef.current && weatherEnabled && activeWeather.particleKind === 'rain') {
       const pos = rainRef.current.geometry.attributes.position as THREE.BufferAttribute;
       for (let i = 0; i < pos.count; i += 1) {
         let y = pos.getY(i) - delta * 8.2;
@@ -329,24 +306,64 @@ export const CityAtmosphere: React.FC<CityAtmosphereProps> = ({
   });
 
   const showParticles = !calmMode && !autoLowFpsDisabled && !reducedMotion;
-  const showDuskShafts = isRealistic && mood === 'dusk' && showParticles;
+  const showDuskShafts = (isRealistic || preset.effects.duskGlow) && mood === 'dusk' && showParticles;
+  const showNightStars = showParticles && (!isLight || activeWeather.particleKind === 'dust');
 
   return (
     <>
-      <color attach="background" args={[isLight ? lightPalette.bgColor : '#101820']} />
-      <fog
-        attach="fog"
-        args={[isLight ? lightPalette.fogColor : '#141E28', isLight ? 56 : 34, isLight ? 138 : 88]}
-      />
+      <color attach="background" args={[lightingCfg.bgColor]} />
+      <fog attach="fog" args={[lightingCfg.fogColor, lightingCfg.fogNear, lightingCfg.fogFar]} />
 
-      <ambientLight ref={ambientRef} color="#D6B574" intensity={0.72} />
-      <hemisphereLight ref={hemiRef} color="#A99CC7" groundColor="#121C26" intensity={0.56} />
+      {/* Atmospheric gradient sky dome visible in low-angle vistas & walk mode */}
+      <mesh geometry={skyGeo} raycast={() => undefined} renderOrder={-10}>
+        <shaderMaterial
+          side={THREE.BackSide}
+          depthWrite={false}
+          fog={false}
+          uniforms={skyUniformsRef.current}
+          vertexShader={`
+            varying vec3 vWorldDir;
+            void main() {
+              vec4 wp = modelMatrix * vec4(position, 1.0);
+              vWorldDir = normalize(wp.xyz);
+              gl_Position = projectionMatrix * viewMatrix * wp;
+            }
+          `}
+          fragmentShader={`
+            uniform vec3 uZenith;
+            uniform vec3 uHorizon;
+            uniform vec3 uGlowColor;
+            uniform float uGlowStrength;
+            varying vec3 vWorldDir;
+            void main() {
+              float h = clamp(vWorldDir.y * 0.85 + 0.15, 0.0, 1.0);
+              vec3 col = mix(uHorizon, uZenith, smoothstep(0.0, 0.72, h));
+              float band = exp(-pow(abs(vWorldDir.y - 0.06) * 4.5, 2.0));
+              col += uGlowColor * band * uGlowStrength;
+              gl_FragColor = vec4(col, 1.0);
+            }
+          `}
+        />
+      </mesh>
+
+      <ambientLight
+        ref={ambientRef}
+        color={lightingCfg.ambientColor}
+        intensity={lightingCfg.ambientIntensity}
+      />
+      <hemisphereLight
+        ref={hemiRef}
+        color={lightingCfg.hemiSky}
+        groundColor={lightingCfg.hemiGround}
+        intensity={lightingCfg.hemiIntensity}
+      />
       <directionalLight
         ref={keyLightRef}
-        position={[32, 42, 26]}
-        color="#F0C682"
-        intensity={1.48}
+        position={lightingCfg.sunPosition}
+        color={lightingCfg.sunColor}
+        intensity={lightingCfg.sunIntensity}
         castShadow
+        shadow-radius={3}
         shadow-bias={isRealistic ? -0.00035 : -0.0005}
         shadow-normalBias={isRealistic ? 0.025 : 0.035}
         shadow-mapSize-width={shadowMapSize}
@@ -359,13 +376,14 @@ export const CityAtmosphere: React.FC<CityAtmosphereProps> = ({
         shadow-camera-bottom={-48}
       />
       <directionalLight
+        ref={rimLightRef}
         position={[-28, 22, -24]}
-        color={isLight ? '#CFE4F4' : '#7EA8C8'}
-        intensity={isLight ? 0.54 : 0.62}
+        color={lightingCfg.rimColor}
+        intensity={lightingCfg.rimIntensity}
       />
 
-      {/* Ambient dust & fireflies/stars (stars fade gently in daylight mode) */}
-      {showParticles && (!isLight || activePreset.particleKind === 'dust') && (
+      {/* Ambient stars / fireflies in Night Mode (soft dust motes only on sunny dust mood) */}
+      {showNightStars && (preset.effects.stars || !isLight) && (
         <points ref={starsRef}>
           <bufferGeometry>
             <bufferAttribute attach="attributes-position" args={[starPositions, 3]} />
@@ -374,20 +392,20 @@ export const CityAtmosphere: React.FC<CityAtmosphereProps> = ({
             color={
               isLight
                 ? '#F7E7C6'
-                : activePreset.particleKind === 'fireflies'
-                  ? '#F7D88A'
-                  : '#F1E7D0'
+                : activeWeather.particleKind === 'fireflies' || preset.effects.fireflies
+                  ? '#F4D382'
+                  : '#DCE6F2'
             }
-            size={activePreset.particleKind === 'fireflies' ? 0.16 : 0.12}
+            size={isLight ? 0.1 : activeWeather.particleKind === 'fireflies' ? 0.16 : 0.13}
             transparent
-            opacity={isLight ? 0.35 : 0.55}
+            opacity={isLight ? 0.25 : 0.58}
             depthWrite={false}
           />
         </points>
       )}
 
-      {/* Rain when weather mood is tender & rainy */}
-      {showParticles && weatherEnabled && activePreset.particleKind === 'rain' && (
+      {/* Rain particles */}
+      {showParticles && weatherEnabled && activeWeather.particleKind === 'rain' && (
         <points ref={rainRef}>
           <bufferGeometry>
             <bufferAttribute attach="attributes-position" args={[rainPositions, 3]} />
@@ -402,13 +420,13 @@ export const CityAtmosphere: React.FC<CityAtmosphereProps> = ({
         </points>
       )}
 
-      {/* Subtle volumetric light shafts at dusk (soft feathered edges, skipped in reduced-motion) */}
+      {/* Subtle volumetric warm shafts at dusk */}
       {showDuskShafts && (
         <group position={[18, 9, 8]} rotation={[0.18, -0.45, 0.72]}>
           {[
-            { pos: [0, 0, -6] as [number, number, number], r: 4.4, op: 0.045 },
-            { pos: [-2.8, 0.8, 3.5] as [number, number, number], r: 5.2, op: 0.038 },
-            { pos: [3.2, -0.5, 11.5] as [number, number, number], r: 3.9, op: 0.04 },
+            { pos: [0, 0, -6] as [number, number, number], r: 4.4, op: 0.042 },
+            { pos: [-2.8, 0.8, 3.5] as [number, number, number], r: 5.2, op: 0.036 },
+            { pos: [3.2, -0.5, 11.5] as [number, number, number], r: 3.9, op: 0.038 },
           ].map((shaft, idx) => (
             <mesh key={idx} position={shaft.pos} raycast={() => undefined}>
               <coneGeometry args={[shaft.r, 28, 28, 1, true]} />

@@ -12,6 +12,9 @@ Every external 3D model, PBR texture, HDRI sky, animation, and runtime decoder p
 | --- | --- | --- | --- | --- | --- |
 | Basis Universal Transcoder | `public/assets/basis/` | Binomial / Three.js contributors | https://github.com/mrdoob/three.js | Apache-2.0 / MIT | Runtime KTX2/Basis transcoder copied from `three/examples/jsm/libs/basis` |
 | Draco Geometry Decoder | `public/assets/draco/` | Google Draco / Three.js contributors | https://github.com/google/draco | Apache-2.0 / MIT | Runtime Draco decoder copied from `three/examples/jsm/libs/draco` |
+| HDRI: Cobblestone Street Night | `public/assets/hdri/cobblestone-street-night-2k.hdr` | Poly Haven contributors | https://polyhaven.com/a/cobblestone_street_night | CC0 | Night street exploration environment lighting (user-supplied 2k HDR) |
+| HDRI: Ladybrand Heritage House | `public/assets/hdri/ladybrand-heritage-house-2k.hdr` | Poly Haven contributors | https://polyhaven.com/a/ladybrand_heritage_house | CC0 | Heritage exploration environment lighting (user-supplied 2k HDR) |
+| HDRI: Symmetrical Garden 02 | `public/assets/hdri/symmetrical-garden-02-2k.hdr` | Poly Haven contributors | https://polyhaven.com/a/symmetrical_garden_02 | CC0 | Garden and park exploration environment lighting (user-supplied 2k HDR) |
 
 <!-- Add each downloaded building, nature, prop, animal, people, texture, and HDRI asset row above using the same columns. -->
 
@@ -38,3 +41,5 @@ Every external 3D model, PBR texture, HDRI sky, animation, and runtime decoder p
 | Model: fence (modular_chainlink_fence) | James Ray Cock, Amal Kumar | [Poly Haven](https://polyhaven.com/a/modular_chainlink_fence) | CC0 1.0 |
 | Model: rock (rock_moss_set_02) | Kless Gyzen | [Poly Haven](https://polyhaven.com/a/rock_moss_set_02) | CC0 1.0 |
 | Model: bush (grass_medium_01) | Rob Tuytel, Rico Cilliers | [Poly Haven](https://polyhaven.com/a/grass_medium_01) | CC0 1.0 |
+| Texture: water-normal (water_textures_2k_normal) | User-uploaded asset | — | CC0 1.0 |
+| Model: shaheed-minar (Central Shaheed Minar Dhaka) | User-uploaded USDZ model | — | CC-BY 4.0 |

@@ -76,6 +76,15 @@ export const StoryPanel: React.FC = () => {
   const closeButtonRef = useRef<HTMLButtonElement>(null);
 
   const [mobileExpanded, setMobileExpanded] = useState(false);
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 640 : false
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onResize = () => setIsMobileViewport(window.innerWidth < 640);
+    window.addEventListener('resize', onResize, { passive: true });
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
   const [reportOpen, setReportOpen] = useState(false);
   const [reportReason, setReportReason] = useState('Needs gentle review');
   const [reportNotice, setReportNotice] = useState<string | null>(null);
@@ -353,7 +362,7 @@ export const StoryPanel: React.FC = () => {
           animate={{ opacity: 1, x: 0, y: 0 }}
           exit={reducedMotion ? { opacity: 0 } : { opacity: 0, x: 24, y: 16 }}
           transition={{ duration: reducedMotion ? 0.01 : 0.32, ease: [0.22, 1, 0.36, 1] }}
-          drag="y"
+          drag={isMobileViewport ? 'y' : false}
           dragConstraints={{ top: 0, bottom: 0 }}
           dragElastic={0.18}
           onDragEnd={handleMobileDragEnd}

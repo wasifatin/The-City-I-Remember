@@ -50,6 +50,8 @@ export interface UsePbrMaterialOptions {
   polygonOffset?: boolean;
   polygonOffsetFactor?: number;
   polygonOffsetUnits?: number;
+  /** Skip attaching roughnessMap when a matte surface asset carries overly glossy values. */
+  skipRoughnessMap?: boolean;
   /** Skip loading when disabled dynamically (e.g. mobile/low-end override). */
   enabled?: boolean;
 }
@@ -233,7 +235,7 @@ export async function loadPbrMapSet(
 
     const loadMaybe1k = async (url: string | undefined, isColor: boolean) => {
       if (!url) return null;
-      if (opts.prefer1k) {
+      if (opts.prefer1k && url.toLowerCase().endsWith('.ktx2')) {
         const res1k = await resolveChannel(gl, id, pickPath(url), ext, isColor, repeat);
         if (res1k) return res1k;
       }
@@ -390,13 +392,14 @@ export function usePbrMaterial(
       const ns = opts.normalScale ?? 1;
       mat.normalScale.set(ns, ns);
     }
-    if (maps.roughness) mat.roughnessMap = maps.roughness;
+    if (maps.roughness && !opts.skipRoughnessMap) mat.roughnessMap = maps.roughness;
     if (maps.ao) {
       mat.aoMap = maps.ao;
       mat.aoMapIntensity = opts.aoMapIntensity ?? 0.75;
     }
     if (opts.color) mat.color.set(opts.color);
-    mat.roughness = maps.roughness ? (opts.roughness ?? 1) : (opts.roughness ?? 0.85);
+    mat.roughness =
+      maps.roughness && !opts.skipRoughnessMap ? (opts.roughness ?? 1) : (opts.roughness ?? 0.85);
     mat.metalness = opts.metalness ?? 0.05;
     mat.envMapIntensity = opts.envMapIntensity ?? 1;
     if (opts.polygonOffset) {
@@ -415,7 +418,7 @@ export function usePbrMaterial(
     return mat;
     // Dynamic scalar/color updates are applied in the lightweight effect below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, maps, opts.physical, opts.worldSpaceUv, opts.worldUvScale, opts.macroNoise, opts.macroStrength]);
+  }, [active, maps, opts.physical, opts.skipRoughnessMap, opts.worldSpaceUv, opts.worldUvScale, opts.macroNoise, opts.macroStrength]);
 
   const matRef = useRef<THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial | null>(null);
   matRef.current = material;

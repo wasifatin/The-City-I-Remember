@@ -1,6 +1,6 @@
 import React from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Moon, RotateCcw, Sun } from 'lucide-react';
+import { Clock, Moon, RotateCcw, Sun } from 'lucide-react';
 import { useCity } from '@/context/CityContext';
 import { MusicPlayerControl } from '@/components/experience/MusicPlayerControl';
 
@@ -12,7 +12,8 @@ export const EntranceSequence: React.FC = () => {
     enteredCity,
     enterCity,
     themeMode,
-    toggleThemeMode,
+    themePreference,
+    setThemePreference,
   } = useCity();
 
   const isLight = themeMode === 'light';
@@ -27,26 +28,61 @@ export const EntranceSequence: React.FC = () => {
           className="fixed inset-0 z-40 flex flex-col justify-between px-6 py-8 sm:px-12 sm:py-10"
           style={{
             background: isLight
-              ? 'radial-gradient(circle at 50% 44%, rgba(245, 239, 226, 0.42) 0%, rgba(245, 239, 226, 0.78) 62%, rgba(245, 239, 226, 0.94) 100%)'
-              : 'radial-gradient(circle at 50% 44%, rgba(16, 24, 32, 0.34) 0%, rgba(16, 24, 32, 0.78) 62%, rgba(16, 24, 32, 0.94) 100%)',
+              ? 'radial-gradient(circle at 50% 44%, rgba(238, 243, 247, 0.36) 0%, rgba(238, 243, 247, 0.72) 62%, rgba(238, 243, 247, 0.90) 100%)'
+              : 'radial-gradient(circle at 50% 44%, rgba(10, 19, 32, 0.32) 0%, rgba(10, 19, 32, 0.72) 62%, rgba(10, 19, 32, 0.90) 100%)',
           }}
         >
           {/* Theme & Sound Toggles — No Navbar */}
           <div className="flex items-center justify-end gap-2.5">
-            <button
-              type="button"
-              onClick={toggleThemeMode}
-              aria-label={isLight ? 'Switch to Dark night mode' : 'Switch to Light daylight mode'}
-              aria-pressed={isLight}
-              className="diary-card inline-flex min-h-11 items-center gap-2 rounded-full px-4 py-2 font-ui-label text-xs tracking-wide text-cream/90 transition hover:border-gold/50 hover:text-cream"
+            <div
+              role="group"
+              aria-label="Theme mode"
+              className="diary-card inline-flex items-center gap-0.5 rounded-full p-1"
             >
-              {isLight ? (
-                <Sun className="h-3.5 w-3.5 text-gold" />
-              ) : (
-                <Moon className="h-3.5 w-3.5 text-gold" />
-              )}
-              <span>{isLight ? 'Light' : 'Night'}</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => setThemePreference('light')}
+                aria-pressed={themePreference === 'light'}
+                aria-label="Switch to Day mode"
+                className={`inline-flex min-h-9 items-center gap-1 rounded-full px-3 font-ui-label text-xs transition ${
+                  themePreference === 'light'
+                    ? 'bg-gold/18 text-gold'
+                    : 'text-cream/80 hover:text-cream'
+                }`}
+              >
+                <Sun className="h-3.5 w-3.5" />
+                <span>Day</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setThemePreference('dark')}
+                aria-pressed={themePreference === 'dark'}
+                aria-label="Switch to Night mode"
+                className={`inline-flex min-h-9 items-center gap-1 rounded-full px-3 font-ui-label text-xs transition ${
+                  themePreference === 'dark'
+                    ? 'bg-gold/18 text-gold'
+                    : 'text-cream/80 hover:text-cream'
+                }`}
+              >
+                <Moon className="h-3.5 w-3.5" />
+                <span>Night</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setThemePreference('auto')}
+                aria-pressed={themePreference === 'auto'}
+                aria-label="Auto day/night from local time"
+                title="Match local time automatically"
+                className={`inline-flex min-h-9 items-center gap-1 rounded-full px-2.5 font-ui-label text-xs transition ${
+                  themePreference === 'auto'
+                    ? 'bg-gold/18 text-gold'
+                    : 'text-cream/80 hover:text-cream'
+                }`}
+              >
+                <Clock className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Auto</span>
+              </button>
+            </div>
 
             <MusicPlayerControl />
           </div>

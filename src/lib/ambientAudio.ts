@@ -120,6 +120,8 @@ class AmbientCityAudio {
   private volume = 0.65;
   private error: string | null = null;
   private initialized = false;
+  private initPromise: Promise<void> | null = null;
+  private advancingPlaylist = false;
   private listeners = new Set<() => void>();
   private snapshot: MusicPlayerSnapshot = {
     tracks: [],
@@ -179,7 +181,10 @@ class AmbientCityAudio {
     el.addEventListener('ended', () => {
       // Single track relies on native el.loop = true; multi-track cycles endlessly
       if (this.tracks.length > 1) {
-        void this.nextTrack();
+        this.advancingPlaylist = true;
+        void this.nextTrack().finally(() => {
+          this.advancingPlaylist = false;
+        });
       } else if (el.loop && this.isPlaying) {
         el.currentTime = 0;
         void el.play().catch(() => undefined);
@@ -192,11 +197,13 @@ class AmbientCityAudio {
     });
 
     el.addEventListener('pause', () => {
+      if (this.advancingPlaylist) return;
       this.isPlaying = false;
       this.emit();
     });
 
     el.addEventListener('error', () => {
+      if (!el.getAttribute('src')) return;
       this.isPlaying = false;
       this.error = 'Unable to decode this audio file. Please try another MP3.';
       this.emit();
@@ -206,46 +213,57 @@ class AmbientCityAudio {
     return el;
   }
 
-  public async init(): Promise<void> {
-    if (this.initialized) return;
-    this.initialized = true;
+  public init(): Promise<void> {
+    if (this.initialized) return Promise.resolve();
+    if (this.initPromise) return this.initPromise;
 
-    const stored = await readAllSongsFromDb();
-    if (stored.length === 0) return;
+    this.initPromise = (async () => {
+      const stored = await readAllSongsFromDb();
+      this.initialized = true;
+      if (stored.length === 0) return;
 
-    const savedActiveId =
-      typeof window !== 'undefined' && typeof window.localStorage?.getItem === 'function'
-        ? window.localStorage.getItem(ACTIVE_TRACK_STORAGE_KEY)
-        : null;
+      const savedActiveId =
+        typeof window !== 'undefined' && typeof window.localStorage?.getItem === 'function'
+          ? window.localStorage.getItem(ACTIVE_TRACK_STORAGE_KEY)
+          : null;
 
-    stored.forEach((rec) => {
-      if (!this.urlsById.has(rec.id)) {
-        const url = URL.createObjectURL(rec.blob);
-        this.urlsById.set(rec.id, url);
-        this.tracks.push({
-          id: rec.id,
-          name: rec.name,
-          size: rec.size,
-          addedAt: rec.addedAt,
-        });
+      stored.forEach((rec) => {
+        if (!this.urlsById.has(rec.id)) {
+          const url = URL.createObjectURL(rec.blob);
+          this.urlsById.set(rec.id, url);
+          this.tracks.push({
+            id: rec.id,
+            name: rec.name,
+            size: rec.size,
+            addedAt: rec.addedAt,
+          });
+        }
+      });
+
+      const preferred =
+        this.activeTrackId ??
+        this.tracks.find((t) => t.id === savedActiveId)?.id ??
+        this.tracks[0]?.id ??
+        null;
+      this.activeTrackId = preferred;
+
+      const el = this.ensureAudio();
+      if (el && preferred && !el.getAttribute('src')) {
+        el.src = this.urlsById.get(preferred) ?? '';
+        el.loop = this.tracks.length <= 1;
       }
+      this.emit();
+    })().finally(() => {
+      this.initPromise = null;
     });
 
-    const preferred =
-      this.tracks.find((t) => t.id === savedActiveId)?.id ?? this.tracks[0]?.id ?? null;
-    this.activeTrackId = preferred;
-
-    const el = this.ensureAudio();
-    if (el && preferred) {
-      el.src = this.urlsById.get(preferred) ?? '';
-      el.loop = this.tracks.length <= 1;
-    }
-    this.emit();
+    return this.initPromise;
   }
 
   public async uploadSongs(files: FileList | File[]): Promise<void> {
     const fileList = Array.from(files);
     if (fileList.length === 0) return;
+    await this.init();
 
     this.error = null;
     let firstAddedId: string | null = null;
@@ -320,7 +338,8 @@ class AmbientCityAudio {
       try {
         await el.play();
         this.isPlaying = true;
-      } catch {
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
         this.isPlaying = false;
         this.error = 'Press play to start listening to your uploaded song.';
       }

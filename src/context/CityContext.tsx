@@ -3,6 +3,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -10,6 +11,7 @@ import React, {
 } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { DISTRICT_FOOTPRINTS } from '@/config/cityDistricts';
+import { getLocalTimeTheme } from '@/config/environmentPresets';
 import {
   computeBridgeEndpoints,
   DEFAULT_PERSONAL_STARTER_PLOT,
@@ -20,6 +22,7 @@ import {
   type CustomPlot,
   type PlacedWorldElement,
   type PlotBridgeSpec,
+  type SceneItemTransform,
   type WorldElementKind,
 } from '@/config/expansionPlots';
 import { getElementMemoryRecord } from '@/data/elementMemories';
@@ -199,23 +202,36 @@ function readInitialUrlState() {
     ? decodeURIComponent(url.pathname.slice('/memory/'.length).replace(/\/+$/, ''))
     : null;
   const memoryId = pathMemoryId || p.get('memory') || null;
-  const recapYear = p.get('recapYear') ? Number(p.get('recapYear')) : null;
+  const parseYearParam = (val: string | null, fallback: number): number => {
+    if (!val) return fallback;
+    const n = Number(val);
+    return Number.isFinite(n) && n >= 1900 && n <= 2100 ? Math.round(n) : fallback;
+  };
+  const parseOptionalYear = (val: string | null): number | null => {
+    if (!val) return null;
+    const n = Number(val);
+    return Number.isFinite(n) && n >= 1900 && n <= 2100 ? Math.round(n) : null;
+  };
+
+  const recapYear = parseOptionalYear(p.get('recapYear'));
   const forceRecap = p.get('force') === '1';
 
+  const parsedMin = parseYearParam(p.get('yMin'), 1950);
+  const parsedMax = parseYearParam(p.get('yMax'), 2026);
   const filters: SearchFilters = {
     query: p.get('q') ?? '',
     category: (p.get('category') as MemoryCategory | 'all') || 'all',
     districtId: (p.get('district') as DistrictId | 'all') || 'all',
-    yearMin: p.get('yMin') ? Number(p.get('yMin')) : 1950,
-    yearMax: p.get('yMax') ? Number(p.get('yMax')) : 2026,
+    yearMin: Math.min(parsedMin, parsedMax),
+    yearMax: Math.max(parsedMin, parsedMax),
     emotionTag: p.get('emotion') || 'all',
     buildingType: (p.get('btype') as BuildingType | 'all') || 'all',
     collectionId: p.get('col') || 'all',
     sort: (p.get('sort') as SearchFilters['sort']) || 'newest',
   };
 
-  const tMin = p.get('tMin') ? Number(p.get('tMin')) : null;
-  const tMax = p.get('tMax') ? Number(p.get('tMax')) : null;
+  const tMin = parseOptionalYear(p.get('tMin'));
+  const tMax = parseOptionalYear(p.get('tMax'));
 
   return {
     route,
@@ -369,6 +385,8 @@ interface CityContextValue {
   setMusicVolume: (volume: number) => void;
 
   themeMode: 'dark' | 'light';
+  themePreference: 'dark' | 'light' | 'auto';
+  setThemePreference: (pref: 'dark' | 'light' | 'auto') => void;
   toggleThemeMode: () => void;
 
   elementLights: Record<string, boolean>;
@@ -383,14 +401,29 @@ interface CityContextValue {
   customBridges: PlotBridgeSpec[];
   worldElements: PlacedWorldElement[];
   buildingPositions: Record<string, { x: number; z: number }>;
+  sceneTransforms: Record<string, SceneItemTransform>;
   plotsModalOpen: boolean;
   setPlotsModalOpen: (open: boolean) => void;
   customizerOpen: boolean;
   setCustomizerOpen: (open: boolean) => void;
   customizeMode: boolean;
   setCustomizeMode: (on: boolean) => void;
-  selectedWorldItem: { kind: 'element' | 'plot' | 'building'; id: string } | null;
-  setSelectedWorldItem: (item: { kind: 'element' | 'plot' | 'building'; id: string } | null) => void;
+  selectedWorldItem: {
+    kind: 'element' | 'plot' | 'building' | 'scene';
+    id: string;
+    label?: string;
+    x?: number;
+    z?: number;
+  } | null;
+  setSelectedWorldItem: (
+    item: {
+      kind: 'element' | 'plot' | 'building' | 'scene';
+      id: string;
+      label?: string;
+      x?: number;
+      z?: number;
+    } | null
+  ) => void;
   isDraggingWorldItem: boolean;
   setIsDraggingWorldItem: (dragging: boolean) => void;
   renameStarterPlot: (patch: Partial<Pick<CustomPlot, 'name' | 'subtitle' | 'accentColor' | 'lightColor' | 'radius'>>) => void;
@@ -414,8 +447,19 @@ interface CityContextValue {
   ) => PlotBridgeSpec | null;
   removeCustomBridge: (bridgeId: string) => void;
   flyToPlot: (plotId: string) => void;
-  addWorldElement: (kind: WorldElementKind, targetPlotId?: string) => PlacedWorldElement;
-  moveWorldItem: (kind: 'element' | 'plot' | 'building', id: string, x: number, z: number) => void;
+  addWorldElement: (
+    kind: WorldElementKind,
+    targetPlotId?: string,
+    explicitPos?: { x: number; z: number }
+  ) => PlacedWorldElement;
+  moveWorldItem: (
+    kind: 'element' | 'plot' | 'building' | 'scene',
+    id: string,
+    x: number,
+    z: number
+  ) => void;
+  updateSceneTransform: (id: string, patch: Partial<SceneItemTransform>) => void;
+  resetSceneTransform: (id: string) => void;
   updateWorldElement: (
     id: string,
     patch: Partial<Pick<PlacedWorldElement, 'rotation' | 'scale' | 'label' | 'x' | 'z'>>
@@ -471,26 +515,62 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
     () => ambientAudio.getSnapshot()
   );
   const soundEnabled = musicState.isPlaying;
+  const [themePreference, setThemePreferenceState] = useState<'dark' | 'light' | 'auto'>(() => {
+    if (typeof window === 'undefined') return 'dark';
+    const savedPref = window.localStorage.getItem('city_theme_preference_v1');
+    if (savedPref === 'light' || savedPref === 'dark' || savedPref === 'auto') return savedPref;
+    return window.localStorage.getItem('city_theme_mode') === 'light' ? 'light' : 'dark';
+  });
   const [themeMode, setThemeMode] = useState<'dark' | 'light'>(() => {
     if (typeof window === 'undefined') return 'dark';
+    const savedPref = window.localStorage.getItem('city_theme_preference_v1');
+    if (savedPref === 'auto') return getLocalTimeTheme();
+    if (savedPref === 'light' || savedPref === 'dark') return savedPref;
     return window.localStorage.getItem('city_theme_mode') === 'light' ? 'light' : 'dark';
   });
   const [cameraFlyRequest, setCameraFlyRequest] = useState<CameraFlyRequest | null>(null);
 
   useEffect(() => {
+    if (themePreference !== 'auto') {
+      setThemeMode(themePreference);
+      return undefined;
+    }
+    const syncClock = () => setThemeMode(getLocalTimeTheme());
+    syncClock();
+    const timer = window.setInterval(syncClock, 60_000);
+    return () => window.clearInterval(timer);
+  }, [themePreference]);
+
+  useLayoutEffect(() => {
     if (typeof document === 'undefined' || typeof window === 'undefined') return;
     const isLight = themeMode === 'light';
     document.documentElement.classList.toggle('theme-light', isLight);
     document.documentElement.dataset.theme = themeMode;
+    document.documentElement.dataset.themePreference = themePreference;
     window.localStorage.setItem('city_theme_mode', themeMode);
+    window.localStorage.setItem('city_theme_preference_v1', themePreference);
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', isLight ? '#F5EFE2' : '#101820');
+      metaTheme.setAttribute('content', isLight ? '#EEF3F7' : '#0A1320');
     }
-  }, [themeMode]);
+  }, [themeMode, themePreference]);
+
+  const setThemePreference = useCallback((pref: 'dark' | 'light' | 'auto') => {
+    setThemePreferenceState(pref);
+    if (pref === 'auto') {
+      setThemeMode(getLocalTimeTheme());
+    } else {
+      setThemeMode(pref);
+    }
+  }, []);
 
   const toggleThemeMode = useCallback(() => {
-    setThemeMode((prev) => (prev === 'dark' ? 'light' : 'dark'));
+    setThemePreferenceState((prev) => {
+      const current = prev === 'auto' ? getLocalTimeTheme() : prev;
+      const next = current === 'dark' ? 'light' : 'dark';
+      setThemeMode(next);
+      return next;
+    });
   }, []);
 
   const [lightSwitchMode, setLightSwitchMode] = useState(false);
@@ -569,8 +649,11 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [customizerOpen, setCustomizerOpen] = useState(false);
   const [customizeMode, setCustomizeMode] = useState(false);
   const [selectedWorldItem, setSelectedWorldItem] = useState<{
-    kind: 'element' | 'plot' | 'building';
+    kind: 'element' | 'plot' | 'building' | 'scene';
     id: string;
+    label?: string;
+    x?: number;
+    z?: number;
   } | null>(null);
   const [isDraggingWorldItem, setIsDraggingWorldItem] = useState(false);
 
@@ -581,6 +664,7 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [buildingPositions, setBuildingPositions] = useState<Record<string, { x: number; z: number }>>(
     {}
   );
+  const [sceneTransforms, setSceneTransforms] = useState<Record<string, SceneItemTransform>>({});
   const layoutScopeRef = useRef<string | null>(null);
   const layoutHydratedRef = useRef(false);
 
@@ -597,6 +681,7 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let initialBridges: PlotBridgeSpec[] = [];
     let initialElements: PlacedWorldElement[] = [];
     let initialBldPos: Record<string, { x: number; z: number }> = {};
+    let initialSceneTf: Record<string, SceneItemTransform> = {};
 
     if (typeof window !== 'undefined' && typeof window.localStorage?.getItem === 'function') {
       try {
@@ -608,6 +693,7 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
             customBridges?: PlotBridgeSpec[];
             worldElements?: PlacedWorldElement[];
             buildingPositions?: Record<string, { x: number; z: number }>;
+            sceneTransforms?: Record<string, SceneItemTransform>;
           };
           if (parsed.starterPlot) initialStarter = parsed.starterPlot;
           if (Array.isArray(parsed.customPlots)) initialPlots = parsed.customPlots;
@@ -615,6 +701,9 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
           if (Array.isArray(parsed.worldElements)) initialElements = parsed.worldElements;
           if (parsed.buildingPositions && typeof parsed.buildingPositions === 'object') {
             initialBldPos = parsed.buildingPositions;
+          }
+          if (parsed.sceneTransforms && typeof parsed.sceneTransforms === 'object') {
+            initialSceneTf = parsed.sceneTransforms;
           }
         } else {
           const rp = window.localStorage.getItem(legacyPlotsKey);
@@ -631,6 +720,7 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setCustomBridges(initialBridges);
     setWorldElements(initialElements);
     setBuildingPositions(initialBldPos);
+    setSceneTransforms(initialSceneTf);
     setSelectedWorldItem(null);
 
     if (!user?.id || !isSupabaseConfigured) {
@@ -648,6 +738,7 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setCustomBridges(cloud.customBridges);
           setWorldElements(cloud.worldElements);
           setBuildingPositions(cloud.buildingPositions);
+          if (cloud.sceneTransforms) setSceneTransforms(cloud.sceneTransforms);
         }
       })
       .finally(() => {
@@ -671,6 +762,7 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
       customBridges,
       worldElements,
       buildingPositions,
+      sceneTransforms,
     };
     if (typeof window !== 'undefined' && typeof window.localStorage?.setItem === 'function') {
       window.localStorage.setItem(`city_custom_layout_v3:${scope}`, JSON.stringify(payload));
@@ -678,7 +770,15 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (user?.id && scope === user.id && isSupabaseConfigured) {
       void saveUserWorldLayout(user.id, payload).catch(() => undefined);
     }
-  }, [starterPlot, customPlots, customBridges, worldElements, buildingPositions, user?.id]);
+  }, [
+    starterPlot,
+    customPlots,
+    customBridges,
+    worldElements,
+    buildingPositions,
+    sceneTransforms,
+    user?.id,
+  ]);
 
   const renameStarterPlot = useCallback(
     (
@@ -826,20 +926,32 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const addWorldElement = useCallback(
-    (kind: WorldElementKind, targetPlotId?: string): PlacedWorldElement => {
-      const targetPlot =
-        (targetPlotId &&
-          (targetPlotId === starterPlot.id
-            ? starterPlot
-            : customPlots.find((p) => p.id === targetPlotId))) ||
+    (
+      kind: WorldElementKind,
+      targetPlotId?: string,
+      explicitPos?: { x: number; z: number }
+    ): PlacedWorldElement => {
+      const anchors = user?.id
+        ? getPersonalPlotAnchors(starterPlot, customPlots)
+        : getAllPlotAnchors(customPlots);
+      const fallbackAnchor =
+        (targetPlotId && anchors.find((p) => p.id === targetPlotId)) ||
+        anchors[0] ||
         starterPlot;
 
-      const idx = worldElements.length;
-      const angle = (idx * 2.39996) % (Math.PI * 2);
-      const maxR = Math.max(1.8, targetPlot.radius - 1.5);
-      const dist = Math.min(maxR, 1.4 + (idx % 5) * 1.15);
-      const x = Number((targetPlot.centerX + Math.cos(angle) * dist).toFixed(2));
-      const z = Number((targetPlot.centerZ + Math.sin(angle) * dist).toFixed(2));
+      let x: number;
+      let z: number;
+      if (explicitPos) {
+        x = Number(Math.max(-64, Math.min(64, explicitPos.x)).toFixed(2));
+        z = Number(Math.max(-64, Math.min(64, explicitPos.z)).toFixed(2));
+      } else {
+        const idx = worldElements.length;
+        const angle = (idx * 2.39996) % (Math.PI * 2);
+        const maxR = Math.max(1.8, fallbackAnchor.radius - 1.5);
+        const dist = Math.min(maxR, 1.4 + (idx % 5) * 1.15);
+        x = Number((fallbackAnchor.centerX + Math.cos(angle) * dist).toFixed(2));
+        z = Number((fallbackAnchor.centerZ + Math.sin(angle) * dist).toFixed(2));
+      }
       const item: PlacedWorldElement = {
         id: `el-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         kind,
@@ -851,19 +963,21 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setWorldElements((prev) => [...prev, item]);
       setSelectedWorldItem({ kind: 'element', id: item.id });
       setCustomizeMode(true);
-      setCameraFlyRequest({
-        target: [x, 0.5, z],
-        zoom: 24,
-        duration: 0.75,
-        nonce: Date.now() + Math.random(),
-      });
+      if (!explicitPos) {
+        setCameraFlyRequest({
+          target: [x, 0.5, z],
+          zoom: 24,
+          duration: 0.75,
+          nonce: Date.now() + Math.random(),
+        });
+      }
       return item;
     },
-    [starterPlot, customPlots, worldElements.length]
+    [user?.id, starterPlot, customPlots, worldElements.length]
   );
 
   const moveWorldItem = useCallback(
-    (kind: 'element' | 'plot' | 'building', id: string, rawX: number, rawZ: number) => {
+    (kind: 'element' | 'plot' | 'building' | 'scene', id: string, rawX: number, rawZ: number) => {
       const x = Number(Math.max(-64, Math.min(64, rawX)).toFixed(2));
       const z = Number(Math.max(-64, Math.min(64, rawZ)).toFixed(2));
 
@@ -874,6 +988,14 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (kind === 'building') {
         setBuildingPositions((prev) => ({ ...prev, [id]: { x, z } }));
+        return;
+      }
+
+      if (kind === 'scene') {
+        setSceneTransforms((prev) => ({
+          ...prev,
+          [id]: { ...(prev[id] ?? {}), x, z },
+        }));
         return;
       }
 
@@ -888,13 +1010,38 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
             cp.id === id ? { ...cp, centerX: x, centerZ: z } : cp
           );
           setCustomPlots(nextPlots);
-          const anchors = getPersonalPlotAnchors(starterPlot, nextPlots);
+          const anchors = user?.id
+            ? getPersonalPlotAnchors(starterPlot, nextPlots)
+            : getAllPlotAnchors(nextPlots);
           setCustomBridges((prev) => syncBridgeEndpoints(prev, anchors));
         }
       }
     },
-    [starterPlot, customPlots]
+    [starterPlot, customPlots, user?.id]
   );
+
+  const updateSceneTransform = useCallback((id: string, patch: Partial<SceneItemTransform>) => {
+    setSceneTransforms((prev) => {
+      const cur = prev[id];
+      const next: SceneItemTransform = {
+        x: patch.x ?? cur?.x ?? 0,
+        z: patch.z ?? cur?.z ?? 0,
+        rotation: patch.rotation ?? cur?.rotation,
+        scale: patch.scale ?? cur?.scale,
+      };
+      return { ...prev, [id]: next };
+    });
+  }, []);
+
+  const resetSceneTransform = useCallback((id: string) => {
+    setSceneTransforms((prev) => {
+      if (!(id in prev)) return prev;
+      const copy = { ...prev };
+      delete copy[id];
+      return copy;
+    });
+    setSelectedWorldItem((prev) => (prev?.kind === 'scene' && prev.id === id ? null : prev));
+  }, []);
 
   const updateWorldElement = useCallback(
     (
@@ -922,6 +1069,7 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setCustomBridges([]);
       setWorldElements([]);
       setBuildingPositions({});
+      setSceneTransforms({});
       setSelectedWorldItem(null);
       setSelectedMemoryId(null);
       setJustBuiltMemoryId(null);
@@ -939,6 +1087,7 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
         customBridges: [],
         worldElements: [],
         buildingPositions: {},
+        sceneTransforms: {},
       };
       if (typeof window !== 'undefined' && typeof window.localStorage?.setItem === 'function') {
         window.localStorage.setItem(`city_custom_layout_v3:${scope}`, JSON.stringify(emptyPayload));
@@ -971,7 +1120,13 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const districts = useMemo(() => districtsQuery.data ?? [], [districtsQuery.data]);
   const rawBuildings = useMemo(() => buildingsQuery.data ?? [], [buildingsQuery.data]);
   const buildings = useMemo(() => {
-    if (!user?.id) return rawBuildings;
+    if (!user?.id) {
+      if (Object.keys(buildingPositions).length === 0) return rawBuildings;
+      return rawBuildings.map((b) => {
+        const overridden = buildingPositions[b.memoryId];
+        return overridden ? { ...b, posX: overridden.x, posZ: overridden.z } : b;
+      });
+    }
     const anchors = getPersonalPlotAnchors(starterPlot, customPlots);
     return rawBuildings.map((b, idx) => {
       const overridden = buildingPositions[b.memoryId];
@@ -1054,7 +1209,8 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
       next['plaza-store-west'] = lit;
       next['plaza-store-east'] = lit;
-      for (let i = 0; i < 64; i += 1) {
+      const lanternCount = Math.max(96, customPlots.length * 4 + 72);
+      for (let i = 0; i < lanternCount; i += 1) {
         next[`lantern-${i}`] = lit;
       }
       worldElements.forEach((el) => {
@@ -1062,7 +1218,7 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
       setElementLights(next);
     },
-    [buildings, worldElements]
+    [buildings, worldElements, customPlots.length]
   );
   const savedIds = useMemo(() => savedQuery.data ?? [], [savedQuery.data]);
   const unreadNotificationCount = useMemo(
@@ -1401,7 +1557,14 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (shouldSync) {
           syncUrl(route, null, searchFilters, timeTravelLayerOn, timeTravelRange);
         }
-        if (previousDistrict) {
+        if (user?.id) {
+          setCameraFlyRequest({
+            target: [starterPlot.centerX, 0, starterPlot.centerZ],
+            zoom: 22,
+            duration: 0.85,
+            nonce: Date.now() + Math.random(),
+          });
+        } else if (previousDistrict) {
           const fp = DISTRICT_FOOTPRINTS[previousDistrict];
           setCameraFlyRequest({
             target: [fp.centerX, 0, fp.centerZ],
@@ -1464,6 +1627,9 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
       timeTravelRange,
       syncUrl,
       constellationLayerOn,
+      user?.id,
+      starterPlot.centerX,
+      starterPlot.centerZ,
     ]
   );
 
@@ -1672,6 +1838,11 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const signOut = useCallback(async () => {
+    if (riseTimerRef.current !== null) {
+      window.clearTimeout(riseTimerRef.current);
+      riseTimerRef.current = null;
+    }
+    setRisingBuilding(null);
     await signOutSession();
     setUser(null);
     setSelectedMemoryId(null);
@@ -1977,6 +2148,8 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
     removeMusicTrack,
     setMusicVolume,
     themeMode,
+    themePreference,
+    setThemePreference,
     toggleThemeMode,
     elementLights,
     lightSwitchMode,
@@ -1989,6 +2162,7 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
     customBridges,
     worldElements,
     buildingPositions,
+    sceneTransforms,
     plotsModalOpen,
     setPlotsModalOpen,
     customizerOpen,
@@ -2007,6 +2181,8 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
     flyToPlot,
     addWorldElement,
     moveWorldItem,
+    updateSceneTransform,
+    resetSceneTransform,
     updateWorldElement,
     removeWorldElement,
     clearWholePlot,

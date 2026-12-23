@@ -3,17 +3,36 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { DISTRICT_FOOTPRINTS } from '@/config/cityDistricts';
 import { computeBridgeDeckY, type PlotBridgeSpec } from '@/config/expansionPlots';
-import { RealModel, useAssetAvailable, type RealModelInstance } from '@/components/city/RealModel';
+import { RealModel, type RealModelInstance } from '@/components/city/RealModel';
 import {
-  AnimatedGlbActor,
-  MAX_ANIMATED_CITIZENS,
-  MAX_ANIMATED_DISTANCE,
-  shouldUseAnimatedRig,
-  type RigClipIntent,
-} from '@/components/city/AnimatedGlbActor';
+  UploadedBoyCyclistModel,
+  UploadedCitizenModel,
+  UploadedFountainModel,
+  UploadedMoscowLampsBatch,
+  UploadedRailTrackBatch,
+  UploadedShopModel,
+  UploadedStationModel,
+  UploadedTrainCarModel,
+  UploadedTreesBatch,
+  type CitizenAnimState,
+  type CyclistPhysicsState,
+  type RailTrackSegmentPlacement,
+  type ShopVariant,
+  type TrainCarVariant,
+} from '@/components/city/UploadedCityAssets';
+import { BIKE_METRICS } from '@/components/city/rigCyclistBoy';
 import { generateStreetProps } from '@/components/city/streetProps';
+import {
+  PLAZA_STORE_SLOTS,
+  buildWorldColliders,
+  doorwayRegistry,
+  liveActorRegistry,
+  resolvePointAgainstWorld,
+  routeSegmentAroundWorld,
+  type WorldColliders,
+} from '@/components/city/worldColliders';
+import { resolveSceneItemTransform, type SceneItemTransform } from '@/config/worldElementsRegistry';
 import { useQualityTier } from '@/lib/qualityTier';
-import type { AssetId } from '@/config/assetManifest';
 import type { CityBuilding, DistrictId } from '@/lib/api/types';
 
 const NOOP_RAYCAST: THREE.Object3D['raycast'] = () => {};
@@ -143,27 +162,27 @@ export const LivingWaterfallFountain: React.FC<{
         let y = 0;
         let z = 0;
         if (d.tier === 0) {
-          // Graceful fountain spout arcing into top bowl
-          const rad = 0.04 + p * 0.44;
+          // Fine mist crest arcing inside the sculpted top jets
+          const rad = 0.04 + p * 0.42;
           x = Math.cos(d.angle) * rad;
           z = Math.sin(d.angle) * rad;
-          y = 2.6 + Math.sin(p * Math.PI) * 0.28 - p * 0.7;
+          y = 1.85 + Math.sin(p * Math.PI) * 0.24 - p * 0.56;
         } else if (d.tier === 1) {
-          // Smooth curtain arcing from upper bowl to mid bowl
-          const rad = 0.54 + p * 0.44;
+          // Delicate splash droplets cascading to the mid bowl
+          const rad = 0.42 + p * 0.34;
           x = Math.cos(d.angle) * rad;
           z = Math.sin(d.angle) * rad;
-          y = 1.92 - p * p * 0.68;
+          y = 1.32 - p * p * 0.4;
         } else {
-          // Wide cascading mist curtain falling into main pool
-          const rad = 0.94 + p * 0.5;
+          // Subtle spray droplets landing inside the lower pool rim
+          const rad = 0.72 + p * 0.42;
           x = Math.cos(d.angle) * rad;
           z = Math.sin(d.angle) * rad;
-          y = 1.24 - p * p * 0.9;
+          y = 0.94 - p * p * 0.72;
         }
         dummy.position.set(x, y, z);
-        const s = d.tier === 0 ? 0.034 : 0.03;
-        dummy.scale.set(s, s * 2.1, s);
+        const s = d.tier === 0 ? 0.013 : 0.011;
+        dummy.scale.set(s, s * 1.9, s);
         dummy.updateMatrix();
         mesh.setMatrixAt(i, dummy.matrix);
       }
@@ -171,15 +190,15 @@ export const LivingWaterfallFountain: React.FC<{
     }
 
     if (!reducedMotion && ripple1Ref.current && ripple2Ref.current) {
-      const r1 = (t * 0.65) % 1;
-      const r2 = (t * 0.65 + 0.5) % 1;
-      ripple1Ref.current.scale.setScalar(0.56 + r1 * 0.92);
-      (ripple1Ref.current.material as THREE.MeshBasicMaterial).opacity = (1 - r1) * 0.55;
-      ripple2Ref.current.scale.setScalar(0.56 + r2 * 0.92);
-      (ripple2Ref.current.material as THREE.MeshBasicMaterial).opacity = (1 - r2) * 0.55;
+      const r1 = (t * 0.58) % 1;
+      const r2 = (t * 0.58 + 0.5) % 1;
+      ripple1Ref.current.scale.setScalar(0.46 + r1 * 0.84);
+      (ripple1Ref.current.material as THREE.MeshBasicMaterial).opacity = (1 - r1) * 0.42;
+      ripple2Ref.current.scale.setScalar(0.46 + r2 * 0.84);
+      (ripple2Ref.current.material as THREE.MeshBasicMaterial).opacity = (1 - r2) * 0.42;
     }
     if (!reducedMotion && plumeRef.current) {
-      plumeRef.current.scale.y = 0.92 + Math.sin(t * 7.0) * 0.08;
+      plumeRef.current.scale.y = 0.92 + Math.sin(t * 6.5) * 0.08;
     }
   });
 
@@ -187,56 +206,50 @@ export const LivingWaterfallFountain: React.FC<{
 
   return (
     <group position={position} scale={scale}>
-      {/* Sculpted curved stone basin + pedestal + tiered bowls */}
-      <mesh geometry={basinGeom} castShadow receiveShadow raycast={NOOP_RAYCAST}>
-        <meshStandardMaterial color={travertineColor} roughness={0.62} metalness={0.06} />
+      {/* Animated Water Simulation Fountain (UV-scrolled jets & reflective pools + subtle micro-mist) */}
+      <UploadedFountainModel
+        fallback={
+          <>
+            <mesh geometry={basinGeom} castShadow receiveShadow raycast={NOOP_RAYCAST}>
+              <meshStandardMaterial color={travertineColor} roughness={0.62} metalness={0.06} />
+            </mesh>
+            <mesh geometry={columnGeom} castShadow receiveShadow raycast={NOOP_RAYCAST}>
+              <meshStandardMaterial color={travertineColor} roughness={0.46} metalness={0.08} />
+            </mesh>
+            <mesh position={[0, 0.36, 0]} rotation={[-Math.PI / 2, 0, 0]} raycast={NOOP_RAYCAST}>
+              <circleGeometry args={[1.48, 40]} />
+              <meshStandardMaterial
+                color={isLight ? '#7AD0E3' : '#2C6A85'}
+                emissive={isLight ? '#489AB0' : '#184A60'}
+                emissiveIntensity={isLight ? 0.2 : 0.42}
+                roughness={0.08}
+                metalness={0.45}
+              />
+            </mesh>
+          </>
+        }
+      />
+
+      {/* Expanding water splash ripples aligned cleanly to the lower pool */}
+      <mesh ref={ripple1Ref} position={[0, 0.23, 0]} rotation={[-Math.PI / 2, 0, 0]} raycast={NOOP_RAYCAST}>
+        <ringGeometry args={[0.88, 0.94, 36]} />
+        <meshBasicMaterial color="#E6F8FF" transparent opacity={0.36} depthWrite={false} />
       </mesh>
-      <mesh geometry={columnGeom} castShadow receiveShadow raycast={NOOP_RAYCAST}>
-        <meshStandardMaterial color={travertineColor} roughness={0.46} metalness={0.08} />
+      <mesh ref={ripple2Ref} position={[0, 0.23, 0]} rotation={[-Math.PI / 2, 0, 0]} raycast={NOOP_RAYCAST}>
+        <ringGeometry args={[0.88, 0.94, 36]} />
+        <meshBasicMaterial color="#E6F8FF" transparent opacity={0.36} depthWrite={false} />
       </mesh>
 
-      {/* Reflective calm basin water */}
-      <mesh position={[0, 0.36, 0]} rotation={[-Math.PI / 2, 0, 0]} raycast={NOOP_RAYCAST}>
-        <circleGeometry args={[1.48, 40]} />
-        <meshStandardMaterial
-          color={isLight ? '#7AD0E3' : '#2C6A85'}
-          emissive={isLight ? '#489AB0' : '#184A60'}
-          emissiveIntensity={isLight ? 0.2 : 0.42}
-          roughness={0.08}
-          metalness={0.45}
-        />
+      {/* Delicate top mist plume tucked inside the sculpted fountain crest */}
+      <mesh ref={plumeRef} position={[0, 1.98, 0]} raycast={NOOP_RAYCAST}>
+        <coneGeometry args={[0.1, 0.24, 14, 1, true]} />
+        <meshBasicMaterial color="#EFFBFF" transparent opacity={0.32} side={THREE.DoubleSide} depthWrite={false} />
       </mesh>
 
-      {/* Expanding water splash ripples */}
-      <mesh ref={ripple1Ref} position={[0, 0.375, 0]} rotation={[-Math.PI / 2, 0, 0]} raycast={NOOP_RAYCAST}>
-        <ringGeometry args={[0.88, 0.96, 36]} />
-        <meshBasicMaterial color="#ECFAFF" transparent opacity={0.45} depthWrite={false} />
-      </mesh>
-      <mesh ref={ripple2Ref} position={[0, 0.375, 0]} rotation={[-Math.PI / 2, 0, 0]} raycast={NOOP_RAYCAST}>
-        <ringGeometry args={[0.88, 0.96, 36]} />
-        <meshBasicMaterial color="#ECFAFF" transparent opacity={0.45} depthWrite={false} />
-      </mesh>
-
-      {/* Animated top crest foam plume */}
-      <mesh ref={plumeRef} position={[0, 2.68, 0]} raycast={NOOP_RAYCAST}>
-        <coneGeometry args={[0.14, 0.34, 16, 1, true]} />
-        <meshBasicMaterial color="#EFFBFF" transparent opacity={0.55} side={THREE.DoubleSide} depthWrite={false} />
-      </mesh>
-
-      {/* Translucent smooth parabolic falling water veils */}
-      <mesh position={[0, 1.56, 0]} raycast={NOOP_RAYCAST}>
-        <cylinderGeometry args={[0.54, 0.72, 0.62, 28, 1, true]} />
-        <meshBasicMaterial color="#E6F8FF" transparent opacity={0.14} side={THREE.DoubleSide} depthWrite={false} />
-      </mesh>
-      <mesh position={[0, 0.8, 0]} raycast={NOOP_RAYCAST}>
-        <cylinderGeometry args={[0.94, 1.15, 0.84, 32, 1, true]} />
-        <meshBasicMaterial color="#DAF4FF" transparent opacity={0.12} side={THREE.DoubleSide} depthWrite={false} />
-      </mesh>
-
-      {/* 180 shimmering animated spray droplets */}
+      {/* Fine translucent shimmering mist droplets (replaces oversized blobs) */}
       <instancedMesh ref={dropletsRef} args={[undefined, undefined, count]} raycast={NOOP_RAYCAST}>
-        <sphereGeometry args={[1, 8, 8]} />
-        <meshBasicMaterial color="#EFFBFF" transparent opacity={0.88} depthWrite={false} />
+        <sphereGeometry args={[1, 6, 6]} />
+        <meshBasicMaterial color="#EFFBFF" transparent opacity={0.56} depthWrite={false} />
       </instancedMesh>
 
       {onSelectMemory && (
@@ -269,7 +282,9 @@ export const LivingWaterfallFountain: React.FC<{
 export interface StreetLanternSpec {
   id: string;
   x: number;
+  y?: number;
   z: number;
+  rotationY?: number;
   variant: 0 | 1 | 2;
 }
 
@@ -472,19 +487,19 @@ export const InteractiveStreetLanterns: React.FC<{
   onSelectMemory,
 }) => {
   const isLight = themeMode === 'light';
-  const { tier } = useQualityTier();
-  const lampAvail = useAssetAvailable(tier === 'realistic' ? 'lamp' : null);
-  const useRealLamps = tier === 'realistic' && (lampAvail.high || lampAvail.low);
-  const lampInstances = useMemo<RealModelInstance[]>(
+  const postGeom = useMemo(() => createTurnedLampPostGeometry(), []);
+  const moscowLamps = useMemo(
     () =>
       lanterns.map((l) => ({
-        position: [l.x, 0.29, l.z],
-        rotation: [0, 0, 0],
-        scale: 1,
+        id: l.id,
+        x: l.x,
+        y: l.y ?? 0.285,
+        z: l.z,
+        rotationY: l.rotationY ?? 0,
+        lit: elementLights[l.id] ?? true,
       })),
-    [lanterns]
+    [lanterns, elementLights]
   );
-  const postGeom = useMemo(() => createTurnedLampPostGeometry(), []);
 
   useEffect(() => {
     return () => {
@@ -494,54 +509,29 @@ export const InteractiveStreetLanterns: React.FC<{
 
   return (
     <group>
-      {useRealLamps ? (
-        <>
-          <RealModel
-            id="lamp"
-            instances={lampInstances}
-            castShadow
-            receiveShadow
-            fallback={null}
-          />
-          {lanterns.map((lantern) => {
-            const lit = elementLights[lantern.id] ?? true;
-            return (
-              <group key={lantern.id} position={[lantern.x, 0.29, lantern.z]}>
-                {lit && !isLight && (
-                  <pointLight position={[0, 1.75, 0]} color="#FFE2A8" intensity={1.1} distance={6.5} decay={2} />
-                )}
-                <mesh
-                  position={[0, 1.15, 0]}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (lightSwitchMode || !onSelectMemory) {
-                      onToggleLight(lantern.id);
-                      return;
-                    }
-                    onSelectMemory(`elem-${lantern.id}`);
-                  }}
-                >
-                  <cylinderGeometry args={[0.38, 0.38, 2.3, 8]} />
-                  <meshBasicMaterial transparent opacity={0} depthWrite={false} />
-                </mesh>
-              </group>
-            );
-          })}
-        </>
-      ) : (
-        lanterns.map((lantern) => (
-          <SingleLantern3D
-            key={lantern.id}
-            lantern={lantern}
-            lit={elementLights[lantern.id] ?? true}
-            isLight={isLight}
-            lightSwitchMode={lightSwitchMode}
-            postGeom={postGeom}
-            onToggleLight={onToggleLight}
-            onSelectMemory={onSelectMemory}
-          />
-        ))
-      )}
+      <UploadedMoscowLampsBatch
+        lamps={moscowLamps}
+        isLight={isLight}
+        lightSwitchMode={lightSwitchMode}
+        onToggleLight={onToggleLight}
+        onSelectMemory={onSelectMemory}
+        fallback={
+          <>
+            {lanterns.map((lantern) => (
+              <SingleLantern3D
+                key={lantern.id}
+                lantern={lantern}
+                lit={elementLights[lantern.id] ?? true}
+                isLight={isLight}
+                lightSwitchMode={lightSwitchMode}
+                postGeom={postGeom}
+                onToggleLight={onToggleLight}
+                onSelectMemory={onSelectMemory}
+              />
+            ))}
+          </>
+        }
+      />
     </group>
   );
 };
@@ -830,35 +820,11 @@ export const LivingTreesAndWind: React.FC<{
     mesh.instanceMatrix.needsUpdate = true;
   });
 
-  const { tier, isMobile } = useQualityTier();
-  const isRealistic = tier === 'realistic';
+  const { isMobile } = useQualityTier();
   const maxVeg = <T,>(arr: T[]): T[] => (isMobile ? arr.filter((_, idx) => idx % 2 === 0) : arr);
-  const pineAvail = useAssetAvailable(isRealistic ? 'tree-pine' : null);
-  const oakAvail = useAssetAvailable(isRealistic ? 'tree-oak' : null);
-  const genericTreeAvail = useAssetAvailable(isRealistic ? 'tree' : null);
-  const pineAssetId = pineAvail.high || pineAvail.low ? 'tree-pine' : genericTreeAvail.high || genericTreeAvail.low ? 'tree' : null;
-  const oakAssetId = oakAvail.high || oakAvail.low ? 'tree-oak' : genericTreeAvail.high || genericTreeAvail.low ? 'tree' : null;
-  const useRealPine = isRealistic && pineAssetId !== null;
-  const useRealOak = isRealistic && oakAssetId !== null;
   const { bushes, flowers, rocks } = useMemo(() => generateStreetProps(), []);
   const vegetation = useMemo(
     () => ({
-      pine: trees
-        .filter((t) => t.species === 0)
-        .filter((_, idx) => !isMobile || idx % 2 === 0)
-        .map<RealModelInstance>((t) => ({
-          position: [t.x, 0.29, t.z],
-          rotation: [0, t.phase, 0],
-          scale: t.scale,
-        })),
-      oak: trees
-        .filter((t) => t.species !== 0)
-        .filter((_, idx) => !isMobile || idx % 2 === 0)
-        .map<RealModelInstance>((t) => ({
-          position: [t.x, 0.29, t.z],
-          rotation: [0, t.phase, 0],
-          scale: t.scale,
-        })),
       bushes: maxVeg(bushes).map<RealModelInstance>((v) => ({
         position: [v.x, 0.29, v.z],
         rotation: [0, v.yaw, 0],
@@ -876,60 +842,48 @@ export const LivingTreesAndWind: React.FC<{
       })),
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [trees, bushes, flowers, rocks, isMobile]
+    [bushes, flowers, rocks, isMobile]
+  );
+
+  const proceduralTreesFallback = (
+    <>
+      {trees
+        .filter((tree) => tree.species === 0)
+        .map((tree, idx) => (
+          <SingleWindTree3D
+            key={`pine-${idx}`}
+            tree={tree}
+            trunkGeom={trunkGeom}
+            reducedMotion={reducedMotion}
+            calmMode={calmMode}
+            onSelectMemory={onSelectMemory}
+          />
+        ))}
+      {trees
+        .filter((tree) => tree.species !== 0)
+        .map((tree, idx) => (
+          <SingleWindTree3D
+            key={`oak-${idx}`}
+            tree={tree}
+            trunkGeom={trunkGeom}
+            reducedMotion={reducedMotion}
+            calmMode={calmMode}
+            onSelectMemory={onSelectMemory}
+          />
+        ))}
+    </>
   );
 
   return (
     <group>
-      {useRealPine && pineAssetId ? (
-        <RealModel
-          id={pineAssetId}
-          instances={vegetation.pine}
-          windSway
-          reducedMotion={reducedMotion || calmMode}
-          castShadow
-          receiveShadow
-          fallback={null}
-        />
-      ) : (
-        trees
-          .filter((tree) => tree.species === 0)
-          .map((tree, idx) => (
-            <SingleWindTree3D
-              key={`pine-${idx}`}
-              tree={tree}
-              trunkGeom={trunkGeom}
-              reducedMotion={reducedMotion}
-              calmMode={calmMode}
-              onSelectMemory={onSelectMemory}
-            />
-          ))
-      )}
-
-      {useRealOak && oakAssetId ? (
-        <RealModel
-          id={oakAssetId}
-          instances={vegetation.oak}
-          windSway
-          reducedMotion={reducedMotion || calmMode}
-          castShadow
-          receiveShadow
-          fallback={null}
-        />
-      ) : (
-        trees
-          .filter((tree) => tree.species !== 0)
-          .map((tree, idx) => (
-            <SingleWindTree3D
-              key={`oak-${idx}`}
-              tree={tree}
-              trunkGeom={trunkGeom}
-              reducedMotion={reducedMotion}
-              calmMode={calmMode}
-              onSelectMemory={onSelectMemory}
-            />
-          ))
-      )}
+      {/* Uploaded realistic low-poly & big old tree models across all districts (both tiers!) */}
+      <UploadedTreesBatch
+        trees={trees}
+        reducedMotion={reducedMotion}
+        calmMode={calmMode}
+        onSelectMemory={onSelectMemory}
+        fallback={proceduralTreesFallback}
+      />
 
       {/* Optional instanced bushes, flowers, and rocks (render when GLBs exist in realistic tier) */}
       <RealModel
@@ -1079,43 +1033,80 @@ function sampleOffsetRailPoint(
   };
 }
 
+const EXPRESS_VARIANTS: readonly TrainCarVariant[] = ['steam-loco', 'heritage-wagon', 'heritage-wagon'];
+const COMMUTER_VARIANTS: readonly TrainCarVariant[] = ['pack-loco', 'pack-wagon-1', 'pack-wagon-2'];
+
 export const LivingStationsAndTrains: React.FC<{
   reducedMotion: boolean;
   isLight: boolean;
+  sceneTransforms?: Record<string, SceneItemTransform>;
   onSelectMemory?: (memoryId: string) => void;
-}> = ({ reducedMotion, isLight, onSelectMemory }) => {
+}> = ({ reducedMotion, isLight, sceneTransforms, onSelectMemory }) => {
   const expressCarRefs = useRef<Array<THREE.Group | null>>([]);
   const commuterCarRefs = useRef<Array<THREE.Group | null>>([]);
   const signalRefs = useRef<Array<THREE.Mesh | null>>([]);
-  const sleepersMeshRef = useRef<THREE.InstancedMesh>(null);
   const piersMeshRef = useRef<THREE.InstancedMesh>(null);
-  const deckMeshRef = useRef<THREE.InstancedMesh>(null);
 
   const railCurve = useMemo(() => new THREE.CatmullRomCurve3(RAIL_CONTROL_POINTS, false, 'catmullrom', 0.45), []);
   const trackHalfSep = 0.56;
 
-  // Precompute continuous viaduct deck, sleepers & water piers + left/right steel rail tubes
-  const { viaductSegments, pierSamples, sleeperSamples, railGeometries } = useMemo(() => {
-    const deckCount = 130;
-    const sleeperCount = 190;
+  // Precompute continuous non-overlapping viaduct ribbon, water piers & modular rail track placements
+  const { viaductGeometry, pierSamples, railSegments, railLength } = useMemo(() => {
+    const ribbonSteps = 160;
+    const halfWidth = 1.18;
+    const deckTopY = 0.41;
+    const deckBotY = 0.27;
     const pierCount = 32;
+    const length = railCurve.getLength();
 
-    const segs: Array<{ pos: THREE.Vector3; yaw: number; len: number }> = [];
-    const totalLen = railCurve.getLength();
-    for (let i = 0; i < deckCount; i += 1) {
-      const u = (i + 0.5) / deckCount;
-      const pt = railCurve.getPointAt(u);
-      const tan = railCurve.getTangentAt(u);
-      segs.push({ pos: pt, yaw: Math.atan2(tan.x, tan.z), len: (totalLen / deckCount) * 1.12 });
-    }
+    // Build ONE continuous closed viaduct ribbon geometry (zero overlapping deck faces / zero Z-fighting)
+    const positions: number[] = [];
+    const normals: number[] = [];
+    const indices: number[] = [];
+    const addQuad = (
+      a: THREE.Vector3,
+      b: THREE.Vector3,
+      c: THREE.Vector3,
+      d: THREE.Vector3,
+      n: THREE.Vector3
+    ) => {
+      const base = positions.length / 3;
+      for (const p of [a, b, c, d]) {
+        positions.push(p.x, p.y, p.z);
+        normals.push(n.x, n.y, n.z);
+      }
+      indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    };
 
-    const sleepers: Array<{ pos: THREE.Vector3; yaw: number }> = [];
-    for (let i = 0; i < sleeperCount; i += 1) {
-      const u = i / (sleeperCount - 1);
+    const rings: Array<{ lTop: THREE.Vector3; rTop: THREE.Vector3; lBot: THREE.Vector3; rBot: THREE.Vector3; right: THREE.Vector3 }> = [];
+    for (let i = 0; i <= ribbonSteps; i += 1) {
+      const u = i / ribbonSteps;
       const pt = railCurve.getPointAt(u);
-      const tan = railCurve.getTangentAt(u);
-      sleepers.push({ pos: pt, yaw: Math.atan2(tan.x, tan.z) });
+      const tan = railCurve.getTangentAt(u).normalize();
+      const right = new THREE.Vector3(-tan.z, 0, tan.x).normalize();
+      rings.push({
+        lTop: new THREE.Vector3(pt.x - right.x * halfWidth, deckTopY, pt.z - right.z * halfWidth),
+        rTop: new THREE.Vector3(pt.x + right.x * halfWidth, deckTopY, pt.z + right.z * halfWidth),
+        lBot: new THREE.Vector3(pt.x - right.x * halfWidth, deckBotY, pt.z - right.z * halfWidth),
+        rBot: new THREE.Vector3(pt.x + right.x * halfWidth, deckBotY, pt.z + right.z * halfWidth),
+        right,
+      });
     }
+    const up = new THREE.Vector3(0, 1, 0);
+    const down = new THREE.Vector3(0, -1, 0);
+    for (let i = 0; i < ribbonSteps; i += 1) {
+      const a = rings[i];
+      const b = rings[i + 1];
+      addQuad(a.lTop, a.rTop, b.rTop, b.lTop, up);
+      addQuad(a.rBot, a.lBot, b.lBot, b.rBot, down);
+      addQuad(a.lBot, a.lTop, b.lTop, b.lBot, a.right.clone().negate());
+      addQuad(a.rTop, a.rBot, b.rBot, b.rTop, a.right);
+    }
+    const deckGeo = new THREE.BufferGeometry();
+    deckGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    deckGeo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    deckGeo.setIndex(indices);
+    deckGeo.computeBoundingSphere();
 
     const piers: Array<{ x: number; z: number }> = [];
     for (let i = 0; i < pierCount; i += 1) {
@@ -1124,48 +1115,27 @@ export const LivingStationsAndTrains: React.FC<{
       piers.push({ x: pt.x, z: pt.z });
     }
 
-    const makeRailTube = (offset: number) => {
-      const pts: THREE.Vector3[] = [];
-      for (let i = 0; i <= 140; i += 1) {
-        const s = sampleOffsetRailPoint(railCurve, i / 140, offset);
-        pts.push(new THREE.Vector3(s.pos.x, 0.47, s.pos.z));
+    // Tile modular 1.60m rail-track-segment GLB every ~1.52m along both parallel tracks (slight overlap prevents curve seams)
+    const segCount = Math.max(2, Math.ceil(length / 1.52));
+    const segments: RailTrackSegmentPlacement[] = [];
+    for (const lateral of [-trackHalfSep, trackHalfSep]) {
+      for (let i = 0; i < segCount; i += 1) {
+        const u = i / (segCount - 1);
+        const s = sampleOffsetRailPoint(railCurve, u, lateral);
+        segments.push({
+          x: s.pos.x,
+          y: 0.412,
+          z: s.pos.z,
+          yaw: Math.atan2(s.tangent.x, s.tangent.z),
+        });
       }
-      const c = new THREE.CatmullRomCurve3(pts, false);
-      return new THREE.TubeGeometry(c, 160, 0.032, 6, false);
-    };
+    }
 
-    const rails = [
-      makeRailTube(-trackHalfSep - 0.24),
-      makeRailTube(-trackHalfSep + 0.24),
-      makeRailTube(trackHalfSep - 0.24),
-      makeRailTube(trackHalfSep + 0.24),
-    ];
-
-    return { viaductSegments: segs, pierSamples: piers, sleeperSamples: sleepers, railGeometries: rails };
+    return { viaductGeometry: deckGeo, pierSamples: piers, railSegments: segments, railLength: length };
   }, [railCurve]);
 
   useEffect(() => {
     const dummy = new THREE.Object3D();
-    if (deckMeshRef.current) {
-      viaductSegments.forEach((s, i) => {
-        dummy.position.set(s.pos.x, 0.34, s.pos.z);
-        dummy.rotation.set(0, s.yaw, 0);
-        dummy.scale.set(2.35, 0.14, s.len);
-        dummy.updateMatrix();
-        deckMeshRef.current!.setMatrixAt(i, dummy.matrix);
-      });
-      deckMeshRef.current.instanceMatrix.needsUpdate = true;
-    }
-    if (sleepersMeshRef.current) {
-      sleeperSamples.forEach((s, i) => {
-        dummy.position.set(s.pos.x, 0.43, s.pos.z);
-        dummy.rotation.set(0, s.yaw, 0);
-        dummy.scale.set(1.92, 0.04, 0.22);
-        dummy.updateMatrix();
-        sleepersMeshRef.current!.setMatrixAt(i, dummy.matrix);
-      });
-      sleepersMeshRef.current.instanceMatrix.needsUpdate = true;
-    }
     if (piersMeshRef.current) {
       pierSamples.forEach((p, i) => {
         dummy.position.set(p.x, 0.05, p.z);
@@ -1176,27 +1146,34 @@ export const LivingStationsAndTrains: React.FC<{
       });
       piersMeshRef.current.instanceMatrix.needsUpdate = true;
     }
-  }, [viaductSegments, sleeperSamples, pierSamples]);
+  }, [pierSamples]);
 
   useEffect(() => {
     return () => {
-      railGeometries.forEach((g) => g.dispose());
+      viaductGeometry.dispose();
     };
-  }, [railGeometries]);
+  }, [viaductGeometry]);
 
   const placeArticulatedTrain = (
     refs: Array<THREE.Group | null>,
     centerU: number,
     forward: boolean,
-    trackLateral: number
+    trackLateral: number,
+    leadGapMeters: number,
+    tailGapMeters: number
   ) => {
-    const carStepU = 0.0175;
-    // Order cars along direction of travel: index 0 = leading cab, 1 = middle coach, 2 = trailing cab
-    const offsets = forward ? [carStepU, 0, -carStepU] : [-carStepU, 0, carStepU];
+    const leadU = leadGapMeters / railLength;
+    const tailU = tailGapMeters / railLength;
+    // Clamp center so the outer cars never bunch up at track endpoints (u=0 or u=1)
+    const minMargin = Math.max(leadU, tailU) + 0.004;
+    const safeCenterU = Math.max(minMargin, Math.min(1 - minMargin, centerU));
+    // Order cars along direction of travel: index 0 = leading locomotive, 1 = middle wagon, 2 = trailing wagon
+    const offsets = forward ? [leadU, 0, -tailU] : [-leadU, 0, tailU];
     refs.forEach((carGroup, idx) => {
       if (!carGroup) return;
-      const sample = sampleOffsetRailPoint(railCurve, centerU + offsets[idx], trackLateral);
-      carGroup.position.set(sample.pos.x, 0.48, sample.pos.z);
+      const sample = sampleOffsetRailPoint(railCurve, safeCenterU + offsets[idx], trackLateral);
+      // Rail head top = 0.412 + 0.077 = 0.489 -> seat wheels solidly at 0.486
+      carGroup.position.set(sample.pos.x, 0.486, sample.pos.z);
       const dirSign = forward ? 1 : -1;
       const yaw = Math.atan2(sample.tangent.x * dirSign, sample.tangent.z * dirSign);
       carGroup.rotation.set(0, yaw, 0);
@@ -1204,12 +1181,14 @@ export const LivingStationsAndTrains: React.FC<{
   };
 
   useFrame(({ clock }) => {
-    const t = reducedMotion ? 14 : clock.getElapsedTime();
+    const t = reducedMotion ? 19 : clock.getElapsedTime();
     const s1 = sampleStationShuttle(t, 44, 0.0);
     const s2 = sampleStationShuttle(t, 44, 0.5); // Opposite schedule passing smoothly on Track B!
 
-    placeArticulatedTrain(expressCarRefs.current, s1.u, s1.forward, -trackHalfSep);
-    placeArticulatedTrain(commuterCarRefs.current, s2.u, s2.forward, trackHalfSep);
+    // Track A: steam-loco (len 2.65) + 2x heritage-wagon (len 2.24)
+    placeArticulatedTrain(expressCarRefs.current, s1.u, s1.forward, -trackHalfSep, 2.60, 2.40);
+    // Track B: pack-loco (len 1.61) + tanker wagon (len 1.74) + boxcar wagon (len 1.54)
+    placeArticulatedTrain(commuterCarRefs.current, s2.u, s2.forward, trackHalfSep, 1.82, 1.78);
 
     signalRefs.current.forEach((sig, i) => {
       if (!sig) return;
@@ -1223,28 +1202,30 @@ export const LivingStationsAndTrains: React.FC<{
     });
   });
 
+  const railTrackFallback = useMemo(() => (
+    <group>
+      {[-trackHalfSep - 0.24, -trackHalfSep + 0.24, trackHalfSep - 0.24, trackHalfSep + 0.24].map((lat) => (
+        <mesh key={`rfall-${lat}`} position={[0, 0.45, 0]} visible={false} raycast={NOOP_RAYCAST}>
+          <boxGeometry args={[0.05, 0.05, 0.05]} />
+          <meshStandardMaterial color="#B5C4D4" />
+        </mesh>
+      ))}
+    </group>
+  ), [trackHalfSep]);
+
   return (
     <group>
-      {/* Elevated Harbor Stone Viaduct Deck & Water Piers (Completely Separate from Sectors) */}
-      <instancedMesh ref={deckMeshRef} args={[undefined, undefined, viaductSegments.length]} receiveShadow raycast={NOOP_RAYCAST}>
-        <boxGeometry args={[1, 1, 1]} />
+      {/* Elevated Harbor Stone Viaduct Continuous Ribbon Deck & Water Piers (zero Z-fighting) */}
+      <mesh geometry={viaductGeometry} castShadow receiveShadow raycast={NOOP_RAYCAST}>
         <meshStandardMaterial color={isLight ? '#8F969E' : '#3B4450'} roughness={0.86} />
-      </instancedMesh>
-      <instancedMesh ref={sleepersMeshRef} args={[undefined, undefined, sleeperSamples.length]} raycast={NOOP_RAYCAST}>
-        <boxGeometry args={[1, 1, 1]} />
-        <meshStandardMaterial color="#594232" roughness={0.9} />
-      </instancedMesh>
+      </mesh>
       <instancedMesh ref={piersMeshRef} args={[undefined, undefined, pierSamples.length]} castShadow raycast={NOOP_RAYCAST}>
         <cylinderGeometry args={[1, 1.35, 1, 10]} />
         <meshStandardMaterial color={isLight ? '#788490' : '#4E5B68'} roughness={0.9} />
       </instancedMesh>
 
-      {/* Dual Curved Parallel Steel Rails (Track A & Track B) */}
-      {railGeometries.map((geom, idx) => (
-        <mesh key={idx} geometry={geom} raycast={NOOP_RAYCAST}>
-          <meshStandardMaterial color="#B5C4D4" metalness={0.84} roughness={0.26} />
-        </mesh>
-      ))}
+      {/* Dual Curved Parallel Modular Rail Tracks (Track A & Track B) */}
+      <UploadedRailTrackBatch segments={railSegments} fallback={railTrackFallback} />
 
       {/* Four Dedicated Heritage Harbor Stations + Pedestrian Footbridges Linking to District Avenues */}
       {HARBOR_STATIONS.map((st, idx) => {
@@ -1273,10 +1254,21 @@ export const LivingStationsAndTrains: React.FC<{
               </mesh>
             </group>
 
-            {/* Waterfront Covered Station Platform & Clock Tower */}
+            {/* Sholashahar Rail Station (Chittagong) Terminal aligned alongside live harbor viaduct */}
+            {(() => {
+              const tf = resolveSceneItemTransform(
+                sceneTransforms,
+                `station-${st.id}`,
+                st.pos[0],
+                st.pos[1],
+                st.rotY,
+                1
+              );
+              return (
             <group
-              position={[st.pos[0], 0.32, st.pos[1]]}
-              rotation={[0, st.rotY, 0]}
+              position={[tf.x, 0.32, tf.z]}
+              rotation={[0, tf.rotation, 0]}
+              scale={tf.scale}
               onPointerOver={(e) => {
                 e.stopPropagation();
                 document.body.style.cursor = 'pointer';
@@ -1290,51 +1282,25 @@ export const LivingStationsAndTrains: React.FC<{
                 onSelectMemory?.(st.memoryId);
               }}
             >
-              {/* Raised stone platform deck with chamfered safety edge */}
-              <mesh position={[0, 0.08, -1.8]} receiveShadow>
-                <boxGeometry args={[4.5, 0.28, 1.85]} />
-                <meshStandardMaterial color={isLight ? '#D4CBC0' : '#485564'} roughness={0.85} />
-              </mesh>
-              <mesh position={[0, 0.23, -0.92]}>
-                <boxGeometry args={[4.5, 0.03, 0.14]} />
-                <meshStandardMaterial color="#D6B574" roughness={0.6} />
-              </mesh>
-              {/* Turned iron canopy pillars */}
-              {[-1.75, 0, 1.75].map((cx) => (
-                <mesh key={cx} position={[cx, 0.72, -1.8]} castShadow>
-                  <cylinderGeometry args={[0.055, 0.075, 1.05, 12]} />
-                  <meshStandardMaterial color="#2C3540" metalness={0.58} roughness={0.42} />
-                </mesh>
-              ))}
-              {/* Curved barrel-vault copper/terracotta arched station canopy */}
-              <mesh
-                position={[0, 1.24, -1.8]}
-                rotation={[0, 0, Math.PI / 2]}
-                scale={[0.45, 1, 1.04]}
-                castShadow
-              >
-                <cylinderGeometry args={[1.05, 1.05, 4.7, 24, 1, false, -Math.PI / 2, Math.PI]} />
-                <meshStandardMaterial color="#BA654C" roughness={0.54} />
-              </mesh>
-              <mesh position={[0, 1.68, -1.8]}>
-                <boxGeometry args={[3.6, 0.09, 0.62]} />
-                <meshStandardMaterial
-                  color="#FFF0C4"
-                  emissive="#D6B574"
-                  emissiveIntensity={isLight ? 0.3 : 1.2}
+              <group position={[0, -0.02, 0.25]}>
+                <UploadedStationModel
+                  isLight={isLight}
+                  fallback={
+                    <>
+                      <mesh position={[0, 0.08, -1.8]} receiveShadow>
+                        <boxGeometry args={[4.5, 0.28, 1.85]} />
+                        <meshStandardMaterial color={isLight ? '#D4CBC0' : '#485564'} roughness={0.85} />
+                      </mesh>
+                      <mesh position={[0, 1.24, -1.8]} rotation={[0, 0, Math.PI / 2]} scale={[0.45, 1, 1.04]} castShadow>
+                        <cylinderGeometry args={[1.05, 1.05, 4.7, 24, 1, false, -Math.PI / 2, Math.PI]} />
+                        <meshStandardMaterial color="#BA654C" roughness={0.54} />
+                      </mesh>
+                    </>
+                  }
                 />
-              </mesh>
-              {/* Station gable clock */}
-              <mesh position={[0, 1.48, -0.78]} rotation={[Math.PI / 2, 0, 0]}>
-                <cylinderGeometry args={[0.2, 0.2, 0.08, 18]} />
-                <meshStandardMaterial color="#F1E7D0" emissive="#D6B574" emissiveIntensity={0.4} />
-              </mesh>
-              {/* Warm platform bench & signal */}
-              <mesh position={[-0.95, 0.32, -1.85]}>
-                <boxGeometry args={[0.95, 0.16, 0.34]} />
-                <meshStandardMaterial color="#7C573E" roughness={0.84} />
-              </mesh>
-              <mesh position={[2.0, 0.95, -0.75]}>
+              </group>
+              {/* Animated railway signal light at platform approach */}
+              <mesh position={[3.9, 0.95, -1.25]}>
                 <cylinderGeometry args={[0.04, 0.05, 1.5, 8]} />
                 <meshStandardMaterial color="#27303A" />
               </mesh>
@@ -1342,21 +1308,46 @@ export const LivingStationsAndTrains: React.FC<{
                 ref={(el) => {
                   signalRefs.current[idx] = el;
                 }}
-                position={[2.0, 1.74, -0.75]}
+                position={[3.9, 1.74, -1.25]}
               >
                 <sphereGeometry args={[0.12, 10, 10]} />
                 <meshStandardMaterial color="#5AE27C" emissive="#5AE27C" emissiveIntensity={2.0} />
               </mesh>
+              {/* Generous click hitbox covering station building and platform */}
+              <mesh position={[0, 0.85, -2.0]}>
+                <boxGeometry args={[9.2, 1.7, 3.0]} />
+                <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+              </mesh>
             </group>
+              );
+            })()}
           </group>
         );
       })}
 
-      {/* Train 1: Articulated 3-Car Blue-White Harbor Express (Track A) */}
+      {/* Train 1: Steam Valley Railroad Express (Steam Loco + 2 Heritage Wagons on Track A) */}
       <group>
-        {[0, 1, 2].map((carIdx) => {
+        {EXPRESS_VARIANTS.map((variant, carIdx) => {
           const isEnd = carIdx !== 1;
           const noseSign = carIdx === 0 ? 1 : -1;
+          const boxFallback = (
+            <>
+              <mesh position={[0, 0.24, 0]} castShadow raycast={NOOP_RAYCAST}>
+                <boxGeometry args={[0.68, 0.4, 2.25]} />
+                <meshStandardMaterial color="#EFF4F9" roughness={0.32} metalness={0.08} />
+              </mesh>
+              <mesh position={[0, 0.14, 0]} raycast={NOOP_RAYCAST}>
+                <boxGeometry args={[0.7, 0.17, 2.27]} />
+                <meshStandardMaterial color="#1F63B6" roughness={0.32} />
+              </mesh>
+              {isEnd && (
+                <mesh position={[0, 0.22, noseSign * 1.4]} raycast={NOOP_RAYCAST}>
+                  <sphereGeometry args={[0.08, 8, 8]} />
+                  <meshBasicMaterial color="#FFF6D4" />
+                </mesh>
+              )}
+            </>
+          );
           return (
             <group
               key={`express-car-${carIdx}`}
@@ -1364,41 +1355,7 @@ export const LivingStationsAndTrains: React.FC<{
                 expressCarRefs.current[carIdx] = el;
               }}
             >
-              <mesh position={[0, 0.24, 0]} castShadow raycast={NOOP_RAYCAST}>
-                <boxGeometry args={[0.68, 0.4, 2.25]} />
-                <meshStandardMaterial color="#EFF4F9" roughness={0.32} metalness={0.08} />
-              </mesh>
-              <mesh position={[0, 0.44, 0]} rotation={[Math.PI / 2, 0, 0]} scale={[1, 1, 0.42]} castShadow raycast={NOOP_RAYCAST}>
-                <cylinderGeometry args={[0.34, 0.34, 2.25, 12]} />
-                <meshStandardMaterial color="#DCE6F0" roughness={0.35} />
-              </mesh>
-              <mesh position={[0, 0.14, 0]} raycast={NOOP_RAYCAST}>
-                <boxGeometry args={[0.7, 0.17, 2.27]} />
-                <meshStandardMaterial color="#1F63B6" roughness={0.32} />
-              </mesh>
-              <mesh position={[0, 0.3, 0]} raycast={NOOP_RAYCAST}>
-                <boxGeometry args={[0.71, 0.14, 1.85]} />
-                <meshStandardMaterial color="#FFE5A3" emissive="#FFCA68" emissiveIntensity={1.15} />
-              </mesh>
-              {/* Steel undercarriage bogie wheels */}
-              {[-0.78, 0.78].map((wz) => (
-                <mesh key={wz} position={[0, 0.05, wz]} raycast={NOOP_RAYCAST}>
-                  <boxGeometry args={[0.58, 0.1, 0.45]} />
-                  <meshStandardMaterial color="#1E252D" metalness={0.65} roughness={0.45} />
-                </mesh>
-              ))}
-              {isEnd && (
-                <>
-                  <mesh position={[0, 0.24, noseSign * 1.15]} scale={[1, 0.88, 1.3]} castShadow raycast={NOOP_RAYCAST}>
-                    <sphereGeometry args={[0.34, 14, 10]} />
-                    <meshStandardMaterial color="#1F63B6" roughness={0.28} />
-                  </mesh>
-                  <mesh position={[0, 0.22, noseSign * 1.56]} raycast={NOOP_RAYCAST}>
-                    <sphereGeometry args={[0.08, 8, 8]} />
-                    <meshBasicMaterial color="#FFF6D4" />
-                  </mesh>
-                </>
-              )}
+              <UploadedTrainCarModel variant={variant} isLight={isLight} fallback={boxFallback} />
               {onSelectMemory && (
                 <mesh
                   position={[0, 0.32, 0]}
@@ -1415,7 +1372,7 @@ export const LivingStationsAndTrains: React.FC<{
                     onSelectMemory('elem-train-express');
                   }}
                 >
-                  <boxGeometry args={[1.05, 0.9, 2.6]} />
+                  <boxGeometry args={[0.85, 0.78, carIdx === 0 ? 2.75 : 2.35]} />
                   <meshBasicMaterial transparent opacity={0} depthWrite={false} />
                 </mesh>
               )}
@@ -1424,11 +1381,29 @@ export const LivingStationsAndTrains: React.FC<{
         })}
       </group>
 
-      {/* Train 2: Articulated 3-Car Crimson-Cream Regional Commuter (Track B, Opposing Two-Way) */}
+      {/* Train 2: Industrial Steam Commuter (Low-Poly Pack Loco + Tanker + Boxcar on Track B) */}
       <group>
-        {[0, 1, 2].map((carIdx) => {
+        {COMMUTER_VARIANTS.map((variant, carIdx) => {
           const isEnd = carIdx !== 1;
           const noseSign = carIdx === 0 ? 1 : -1;
+          const boxFallback = (
+            <>
+              <mesh position={[0, 0.23, 0]} castShadow raycast={NOOP_RAYCAST}>
+                <boxGeometry args={[0.66, 0.39, 1.65]} />
+                <meshStandardMaterial color="#EEE5D8" roughness={0.38} />
+              </mesh>
+              <mesh position={[0, 0.13, 0]} raycast={NOOP_RAYCAST}>
+                <boxGeometry args={[0.68, 0.16, 1.67]} />
+                <meshStandardMaterial color="#C94142" roughness={0.36} />
+              </mesh>
+              {isEnd && (
+                <mesh position={[0, 0.21, noseSign * 1.0]} raycast={NOOP_RAYCAST}>
+                  <sphereGeometry args={[0.08, 8, 8]} />
+                  <meshBasicMaterial color="#FFF3CF" />
+                </mesh>
+              )}
+            </>
+          );
           return (
             <group
               key={`commuter-car-${carIdx}`}
@@ -1436,40 +1411,7 @@ export const LivingStationsAndTrains: React.FC<{
                 commuterCarRefs.current[carIdx] = el;
               }}
             >
-              <mesh position={[0, 0.23, 0]} castShadow raycast={NOOP_RAYCAST}>
-                <boxGeometry args={[0.66, 0.39, 2.15]} />
-                <meshStandardMaterial color="#EEE5D8" roughness={0.38} />
-              </mesh>
-              <mesh position={[0, 0.42, 0]} rotation={[Math.PI / 2, 0, 0]} scale={[1, 1, 0.4]} castShadow raycast={NOOP_RAYCAST}>
-                <cylinderGeometry args={[0.33, 0.33, 2.15, 12]} />
-                <meshStandardMaterial color="#D8CFC2" roughness={0.42} />
-              </mesh>
-              <mesh position={[0, 0.13, 0]} raycast={NOOP_RAYCAST}>
-                <boxGeometry args={[0.68, 0.16, 2.17]} />
-                <meshStandardMaterial color="#C94142" roughness={0.36} />
-              </mesh>
-              <mesh position={[0, 0.3, 0]} raycast={NOOP_RAYCAST}>
-                <boxGeometry args={[0.69, 0.14, 1.75]} />
-                <meshStandardMaterial color="#FFE19E" emissive="#FFC460" emissiveIntensity={1.0} />
-              </mesh>
-              {[-0.74, 0.74].map((wz) => (
-                <mesh key={wz} position={[0, 0.05, wz]} raycast={NOOP_RAYCAST}>
-                  <boxGeometry args={[0.56, 0.1, 0.42]} />
-                  <meshStandardMaterial color="#1E252D" metalness={0.65} roughness={0.45} />
-                </mesh>
-              ))}
-              {isEnd && (
-                <>
-                  <mesh position={[0, 0.23, noseSign * 1.1]} scale={[1, 0.88, 1.25]} castShadow raycast={NOOP_RAYCAST}>
-                    <sphereGeometry args={[0.33, 14, 10]} />
-                    <meshStandardMaterial color="#C94142" roughness={0.34} />
-                  </mesh>
-                  <mesh position={[0, 0.21, noseSign * 1.48]} raycast={NOOP_RAYCAST}>
-                    <sphereGeometry args={[0.08, 8, 8]} />
-                    <meshBasicMaterial color="#FFF3CF" />
-                  </mesh>
-                </>
-              )}
+              <UploadedTrainCarModel variant={variant} isLight={isLight} fallback={boxFallback} />
               {onSelectMemory && (
                 <mesh
                   position={[0, 0.32, 0]}
@@ -1486,7 +1428,7 @@ export const LivingStationsAndTrains: React.FC<{
                     onSelectMemory('elem-train-commuter');
                   }}
                 >
-                  <boxGeometry args={[1.05, 0.9, 2.5]} />
+                  <boxGeometry args={[0.85, 0.78, 1.85]} />
                   <meshBasicMaterial transparent opacity={0} depthWrite={false} />
                 </mesh>
               )}
@@ -1499,15 +1441,120 @@ export const LivingStationsAndTrains: React.FC<{
 };
 
 // ============================================================================
+// 4b. ARCHITECTURAL HINGED DOOR PORTALS (Swing open smoothly when entered)
+// ============================================================================
+export const BuildingDoorPortals: React.FC<{
+  buildings?: CityBuilding[];
+  customBridges?: PlotBridgeSpec[];
+  reducedMotion: boolean;
+}> = ({ buildings = [], customBridges = [], reducedMotion }) => {
+  const world = useMemo(
+    () => buildWorldColliders({ buildings, customBridges, includeDoorways: true }),
+    [buildings, customBridges]
+  );
+  const hingeRefs = useRef<Array<THREE.Group | null>>([]);
+
+  useFrame(({ clock }, delta) => {
+    const dt = Math.min(delta, 0.05);
+    const now = clock.elapsedTime;
+    const damp = Math.min(1, dt * 9.5);
+    world.doorways.forEach((dw, idx) => {
+      const hinge = hingeRefs.current[idx];
+      if (!hinge) return;
+      const st = doorwayRegistry.getState(dw.colliderId);
+      const wantAngle = !reducedMotion && now < st.openUntil ? Math.PI * 0.56 : 0;
+      st.angle += (wantAngle - st.angle) * damp;
+      // Rotate negative Y around left jamb hinge so leaf swings outward along +Z
+      hinge.rotation.y = -st.angle;
+    });
+  });
+
+  return (
+    <group>
+      {world.doorways.map((dw, idx) => {
+        const leafW = dw.halfWidth * 1.84;
+        const frameW = leafW + 0.08;
+        const doorH = dw.height;
+        const frameColor =
+          dw.kind === 'mosque' ? '#DDD4C3' : dw.kind === 'campus' ? '#4B3224' : '#3E281B';
+        const leafColor =
+          dw.kind === 'mosque' ? '#C79B5B' : dw.kind === 'store' ? '#58786C' : '#73482C';
+
+        return (
+          <group key={dw.id} position={[dw.x, 0.29, dw.z]} rotation={[0, dw.yaw, 0]}>
+            {/* Raised stone threshold sill */}
+            <mesh position={[0, 0.014, 0.11]} receiveShadow raycast={NOOP_RAYCAST}>
+              <boxGeometry args={[frameW + 0.08, 0.028, 0.22]} />
+              <meshStandardMaterial color="#C8BEB2" roughness={0.86} />
+            </mesh>
+
+            {/* Dark interior vestibule backdrop + subtle warm transom glow */}
+            <mesh position={[0, doorH * 0.5, 0.022]} raycast={NOOP_RAYCAST}>
+              <planeGeometry args={[leafW, doorH]} />
+              <meshBasicMaterial color="#0D1117" />
+            </mesh>
+            <mesh position={[0, doorH - 0.07, 0.028]} raycast={NOOP_RAYCAST}>
+              <planeGeometry args={[leafW * 0.78, 0.09]} />
+              <meshStandardMaterial
+                color="#FFE6AE"
+                emissive="#FFB957"
+                emissiveIntensity={0.68}
+                roughness={0.4}
+              />
+            </mesh>
+
+            {/* Left & Right jambs + top lintel proudly framing the doorway */}
+            <mesh position={[-frameW * 0.5, doorH * 0.5 + 0.02, 0.048]} raycast={NOOP_RAYCAST}>
+              <boxGeometry args={[0.046, doorH + 0.04, 0.095]} />
+              <meshStandardMaterial color={frameColor} roughness={0.78} />
+            </mesh>
+            <mesh position={[frameW * 0.5, doorH * 0.5 + 0.02, 0.048]} raycast={NOOP_RAYCAST}>
+              <boxGeometry args={[0.046, doorH + 0.04, 0.095]} />
+              <meshStandardMaterial color={frameColor} roughness={0.78} />
+            </mesh>
+            <mesh position={[0, doorH + 0.042, 0.052]} raycast={NOOP_RAYCAST}>
+              <boxGeometry args={[frameW + 0.07, 0.056, 0.11]} />
+              <meshStandardMaterial color={frameColor} roughness={0.76} />
+            </mesh>
+
+            {/* Hinged wooden door leaf with recessed panel and brass knob */}
+            <group
+              ref={(el) => {
+                hingeRefs.current[idx] = el;
+              }}
+              position={[-leafW * 0.5, 0.026, 0.056]}
+            >
+              <mesh position={[leafW * 0.5, (doorH - 0.02) * 0.5, 0]} raycast={NOOP_RAYCAST}>
+                <boxGeometry args={[leafW, doorH - 0.02, 0.028]} />
+                <meshStandardMaterial color={leafColor} roughness={0.66} />
+              </mesh>
+              <mesh position={[leafW * 0.5, (doorH - 0.02) * 0.56, 0.015]} raycast={NOOP_RAYCAST}>
+                <boxGeometry args={[leafW * 0.66, (doorH - 0.02) * 0.54, 0.008]} />
+                <meshStandardMaterial color={frameColor} roughness={0.74} />
+              </mesh>
+              <mesh position={[leafW * 0.84, doorH * 0.45, 0.024]} raycast={NOOP_RAYCAST}>
+                <sphereGeometry args={[0.018, 8, 6]} />
+                <meshStandardMaterial color="#D8B24C" metalness={0.72} roughness={0.28} />
+              </mesh>
+            </group>
+          </group>
+        );
+      })}
+    </group>
+  );
+};
+
+// ============================================================================
 // 5. ROAD-FOLLOWING ARTICULATED CITIZENS (Strolling, House Entry, Meeting & Talking)
 // ============================================================================
 type CitizenSegment = {
   from: [number, number];
   to: [number, number];
   duration: number;
-  mode: 'walk' | 'pause' | 'talk' | 'enter_door' | 'inside' | 'exit_door';
+  mode: 'walk' | 'pause' | 'talk' | 'open_door' | 'enter_door' | 'inside' | 'open_door_out' | 'exit_door';
   lookAt?: [number, number];
   isBridge?: boolean;
+  doorColliderId?: string;
 };
 
 interface CitizenActorSpec {
@@ -1519,17 +1566,78 @@ interface CitizenActorSpec {
   style: 'coat' | 'panjabi' | 'saree';
   accessory: 'none' | 'satchel' | 'umbrella';
   phaseOffset: number;
+  doorTargetId?: string;
   segments: CitizenSegment[];
+}
+
+function makeDoorVisitSegments(
+  porchPt: [number, number],
+  insidePt: [number, number],
+  doorColliderId: string,
+  exitLookAt: [number, number],
+  insideSeconds = 2.8
+): CitizenSegment[] {
+  return [
+    { from: porchPt, to: porchPt, duration: 0.48, mode: 'open_door', lookAt: insidePt, doorColliderId },
+    { from: porchPt, to: insidePt, duration: 1.0, mode: 'enter_door', lookAt: insidePt, doorColliderId },
+    { from: insidePt, to: insidePt, duration: insideSeconds, mode: 'inside', lookAt: insidePt, doorColliderId },
+    { from: insidePt, to: insidePt, duration: 0.45, mode: 'open_door_out', lookAt: exitLookAt, doorColliderId },
+    { from: insidePt, to: porchPt, duration: 1.0, mode: 'exit_door', lookAt: exitLookAt, doorColliderId },
+  ];
+}
+
+function routeCitizenSegments(
+  world: WorldColliders,
+  segs: CitizenSegment[],
+  radius = 0.22,
+  bypassBoxId?: string | null
+): CitizenSegment[] {
+  const out: CitizenSegment[] = [];
+  for (const seg of segs) {
+    if (seg.mode !== 'walk' || seg.isBridge) {
+      out.push(seg);
+      continue;
+    }
+    const pts = routeSegmentAroundWorld(
+      world,
+      seg.from[0],
+      seg.from[1],
+      seg.to[0],
+      seg.to[1],
+      radius,
+      bypassBoxId
+    );
+    if (pts.length <= 2) {
+      out.push(seg);
+      continue;
+    }
+    const totalLen = Math.max(
+      0.01,
+      pts.slice(0, -1).reduce((s, p, i) => s + Math.hypot(pts[i + 1][0] - p[0], pts[i + 1][1] - p[1]), 0)
+    );
+    for (let i = 0; i < pts.length - 1; i += 1) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      out.push({
+        ...seg,
+        from: a,
+        to: b,
+        duration: Math.max(0.25, seg.duration * (len / totalLen)),
+      });
+    }
+  }
+  return out;
 }
 
 function buildDistrictHouseVisitSegments(
   districtId: DistrictId,
   targetBuilding: CityBuilding | undefined,
   fallbackRoadEnd: [number, number],
-  laneOffset: number
+  laneOffset: number,
+  world?: WorldColliders
 ): CitizenSegment[] {
   const fp = DISTRICT_FOOTPRINTS[districtId];
-  // Stay strictly on the cobblestone road arms (offset off center by laneOffset so passersby never overlap buildings)
   const startRoad: [number, number] = [fp.centerX - 6.8, fp.centerZ + laneOffset];
   const crossJunction: [number, number] = [fp.centerX + laneOffset, fp.centerZ + laneOffset];
 
@@ -1542,29 +1650,37 @@ function buildDistrictHouseVisitSegments(
     ];
   }
 
-  // Orthogonal road-to-porch itinerary: road -> point abreast building on road -> step up to doorway -> enter inside -> exit -> road
+  const door = world?.doorways.find((d) => d.colliderId === targetBuilding.id);
   const bx = targetBuilding.posX;
   const bz = targetBuilding.posZ;
   const roadJoinX = Math.abs(bx - fp.centerX) > Math.abs(bz - fp.centerZ);
 
+  let porchPt: [number, number];
+  let doorInside: [number, number];
+  if (door) {
+    porchPt = [door.x + door.nx * 0.68, door.z + door.nz * 0.68];
+    doorInside = [door.x - door.nx * 0.28, door.z - door.nz * 0.28];
+  } else {
+    const roughJoin: [number, number] = roadJoinX
+      ? [bx, fp.centerZ + (bz > fp.centerZ ? 0.55 : -0.55)]
+      : [fp.centerX + (bx > fp.centerX ? 0.55 : -0.55), bz];
+    const dx = bx - roughJoin[0];
+    const dz = bz - roughJoin[1];
+    const dist = Math.max(1.2, Math.hypot(dx, dz));
+    porchPt = [
+      roughJoin[0] + (dx / dist) * Math.max(0.5, dist - 0.92),
+      roughJoin[1] + (dz / dist) * Math.max(0.5, dist - 0.92),
+    ];
+    doorInside = [
+      roughJoin[0] + (dx / dist) * Math.max(0.7, dist - 0.35),
+      roughJoin[1] + (dz / dist) * Math.max(0.7, dist - 0.35),
+    ];
+  }
+
   const joinPt: [number, number] = roadJoinX
-    ? [bx, fp.centerZ + (bz > fp.centerZ ? 0.55 : -0.55)]
-    : [fp.centerX + (bx > fp.centerX ? 0.55 : -0.55), bz];
+    ? [porchPt[0], fp.centerZ + (porchPt[1] > fp.centerZ ? 0.55 : -0.55)]
+    : [fp.centerX + (porchPt[0] > fp.centerX ? 0.55 : -0.55), porchPt[1]];
 
-  // Doorstep stops cleanly 0.9m before the building's center
-  const dx = bx - joinPt[0];
-  const dz = bz - joinPt[1];
-  const dist = Math.max(1.2, Math.hypot(dx, dz));
-  const porchPt: [number, number] = [
-    joinPt[0] + (dx / dist) * Math.max(0.5, dist - 0.92),
-    joinPt[1] + (dz / dist) * Math.max(0.5, dist - 0.92),
-  ];
-  const doorThreshold: [number, number] = [
-    joinPt[0] + (dx / dist) * Math.max(0.7, dist - 0.35),
-    joinPt[1] + (dz / dist) * Math.max(0.7, dist - 0.35),
-  ];
-
-  // Detour neatly around district centerpiece along road edge
   const bypassStart: [number, number] = roadJoinX
     ? [fp.centerX + (bx > fp.centerX ? 1.8 : -1.8), fp.centerZ + (bz > fp.centerZ ? 0.55 : -0.55)]
     : [fp.centerX + (bx > fp.centerX ? 0.55 : -0.55), fp.centerZ + (bz > fp.centerZ ? 1.8 : -1.8)];
@@ -1572,9 +1688,7 @@ function buildDistrictHouseVisitSegments(
   return [
     { from: bypassStart, to: joinPt, duration: 3.6, mode: 'walk' },
     { from: joinPt, to: porchPt, duration: 2.0, mode: 'walk' },
-    { from: porchPt, to: doorThreshold, duration: 1.1, mode: 'enter_door', lookAt: [bx, bz] },
-    { from: doorThreshold, to: doorThreshold, duration: 3.2, mode: 'inside', lookAt: [bx, bz] },
-    { from: doorThreshold, to: porchPt, duration: 1.1, mode: 'exit_door', lookAt: joinPt },
+    ...makeDoorVisitSegments(porchPt, doorInside, targetBuilding.id, joinPt, 3.0),
     { from: porchPt, to: joinPt, duration: 2.0, mode: 'walk' },
     { from: joinPt, to: bypassStart, duration: 3.6, mode: 'walk' },
     { from: bypassStart, to: fallbackRoadEnd, duration: 3.2, mode: 'walk' },
@@ -1600,10 +1714,52 @@ function naturalColor(hex: string, sat = 0.6, light = 0.92): string {
 
 export function buildCitizenActors(
   buildings: CityBuilding[],
-  extraBridges: PlotBridgeSpec[] = []
+  extraBridges: PlotBridgeSpec[] = [],
+  existingWorld?: WorldColliders
 ): CitizenActorSpec[] {
+  const world =
+    existingWorld ??
+    buildWorldColliders({ buildings, customBridges: extraBridges, includeDoorways: true });
   const pickInDistrict = (d: DistrictId, idx = 0) =>
     buildings.filter((b) => b.districtId === d && b.status !== 'pending')[idx];
+  const doorFor = (colliderId: string) => world.doorways.find((d) => d.colliderId === colliderId);
+
+  const westStoreDoor = doorFor('plaza-store-west');
+  const westPorch: [number, number] = westStoreDoor
+    ? [westStoreDoor.x + westStoreDoor.nx * 0.68, westStoreDoor.z + westStoreDoor.nz * 0.68]
+    : [-2.6, -2.5];
+  const westInside: [number, number] = westStoreDoor
+    ? [westStoreDoor.x - westStoreDoor.nx * 0.28, westStoreDoor.z - westStoreDoor.nz * 0.28]
+    : [-3.05, -2.95];
+
+  const eastStoreDoor = doorFor('plaza-store-east');
+  const eastPorch: [number, number] = eastStoreDoor
+    ? [eastStoreDoor.x + eastStoreDoor.nx * 0.68, eastStoreDoor.z + eastStoreDoor.nz * 0.68]
+    : [2.4, -2.2];
+  const eastInside: [number, number] = eastStoreDoor
+    ? [eastStoreDoor.x - eastStoreDoor.nx * 0.28, eastStoreDoor.z - eastStoreDoor.nz * 0.28]
+    : [2.85, -2.95];
+
+  const collegeDoor = doorFor('culture-college');
+  const collegePorch: [number, number] = collegeDoor
+    ? [collegeDoor.x + collegeDoor.nx * 0.68, collegeDoor.z + collegeDoor.nz * 0.68]
+    : [26.8, -3.8];
+  const collegeInside: [number, number] = collegeDoor
+    ? [collegeDoor.x - collegeDoor.nx * 0.28, collegeDoor.z - collegeDoor.nz * 0.28]
+    : [26.35, -3.6];
+
+  const mosqueDoor = doorFor('culture-mosque');
+  const mosquePorch: [number, number] = mosqueDoor
+    ? [mosqueDoor.x + mosqueDoor.nx * 0.68, mosqueDoor.z + mosqueDoor.nz * 0.68]
+    : [4.2, 9.8];
+  const mosqueInside: [number, number] = mosqueDoor
+    ? [mosqueDoor.x - mosqueDoor.nx * 0.28, mosqueDoor.z - mosqueDoor.nz * 0.28]
+    : [4.65, 8.95];
+
+  const neoDoor = doorFor('lq-addon-neo-nw');
+  const childTarget = pickInDistrict('childhood-lane', 0);
+  const bondsTarget = pickInDistrict('garden-of-bonds', 1);
+  const dreamTarget = pickInDistrict('dream-district', 0);
 
   const groveStroller: CitizenActorSpec = {
     id: 'grove-bridge-walker',
@@ -1692,7 +1848,7 @@ export function buildCitizenActors(
         { from: [-2.35, -1.9], to: [-2.35, -4.3], duration: 4.5, mode: 'walk' },
       ],
     },
-    // 3: Plaza Shopper entering & leaving West Corner Store ([-3.2, -3.4] world coords -> door front [-2.85, -2.55])
+    // 3: Plaza Shopper opening & entering West Corner Store
     {
       id: 'plaza-shopper-west',
       shirtColor: '#D9A452',
@@ -1702,19 +1858,18 @@ export function buildCitizenActors(
       style: 'coat',
       accessory: 'satchel',
       phaseOffset: 0.25,
+      doorTargetId: 'plaza-store-west',
       segments: [
-        { from: [2.35, 2.0], to: [2.35, -4.3], duration: 4.5, mode: 'walk' },
-        { from: [2.35, -4.3], to: [-2.4, -4.3], duration: 4.0, mode: 'walk' },
-        { from: [-2.4, -4.3], to: [-2.6, -2.5], duration: 2.0, mode: 'walk' },
-        { from: [-2.6, -2.5], to: [-3.05, -2.95], duration: 1.0, mode: 'enter_door', lookAt: [-3.2, -3.4] },
-        { from: [-3.05, -2.95], to: [-3.05, -2.95], duration: 3.0, mode: 'inside', lookAt: [-3.2, -3.4] },
-        { from: [-3.05, -2.95], to: [-2.6, -2.5], duration: 1.0, mode: 'exit_door', lookAt: [-2.4, -4.3] },
-        { from: [-2.6, -2.5], to: [-2.4, -4.3], duration: 2.0, mode: 'walk' },
-        { from: [-2.4, -4.3], to: [2.35, -4.3], duration: 4.0, mode: 'walk' },
-        { from: [2.35, -4.3], to: [2.35, 2.0], duration: 4.5, mode: 'walk' },
+        { from: [2.2, 2.0], to: [-2.35, 2.0], duration: 3.8, mode: 'walk' },
+        { from: [-2.35, 2.0], to: [-2.4, -1.6], duration: 3.2, mode: 'walk' },
+        { from: [-2.4, -1.6], to: westPorch, duration: 1.4, mode: 'walk' },
+        ...makeDoorVisitSegments(westPorch, westInside, 'plaza-store-west', [-2.4, -1.6], 2.8),
+        { from: westPorch, to: [-2.4, -1.6], duration: 1.4, mode: 'walk' },
+        { from: [-2.4, -1.6], to: [-2.35, 2.0], duration: 3.2, mode: 'walk' },
+        { from: [-2.35, 2.0], to: [2.2, 2.0], duration: 3.8, mode: 'walk' },
       ],
     },
-    // 4: Plaza East Store Shopper entering & leaving East Corner Store ([3.2, -3.4])
+    // 4: Plaza East Store Shopper opening & entering East Corner Store
     {
       id: 'plaza-shopper-east',
       shirtColor: '#5B8C75',
@@ -1724,13 +1879,14 @@ export function buildCitizenActors(
       style: 'saree',
       accessory: 'none',
       phaseOffset: 0.62,
+      doorTargetId: 'plaza-store-east',
       segments: [
         { from: [-2.2, 2.2], to: [2.4, 2.2], duration: 3.8, mode: 'walk' },
-        { from: [2.4, 2.2], to: [2.4, -2.2], duration: 3.8, mode: 'walk' },
-        { from: [2.4, -2.2], to: [2.85, -2.95], duration: 1.1, mode: 'enter_door', lookAt: [3.2, -3.4] },
-        { from: [2.85, -2.95], to: [2.85, -2.95], duration: 3.0, mode: 'inside', lookAt: [3.2, -3.4] },
-        { from: [2.85, -2.95], to: [2.4, -2.2], duration: 1.1, mode: 'exit_door', lookAt: [2.4, 2.2] },
-        { from: [2.4, -2.2], to: [2.4, 2.2], duration: 3.8, mode: 'walk' },
+        { from: [2.4, 2.2], to: [2.4, -1.5], duration: 3.2, mode: 'walk' },
+        { from: [2.4, -1.5], to: eastPorch, duration: 1.2, mode: 'walk' },
+        ...makeDoorVisitSegments(eastPorch, eastInside, 'plaza-store-east', [2.4, -1.5], 2.8),
+        { from: eastPorch, to: [2.4, -1.5], duration: 1.2, mode: 'walk' },
+        { from: [2.4, -1.5], to: [2.4, 2.2], duration: 3.2, mode: 'walk' },
         { from: [2.4, 2.2], to: [-2.2, 2.2], duration: 3.8, mode: 'walk' },
       ],
     },
@@ -1744,11 +1900,13 @@ export function buildCitizenActors(
       style: 'panjabi',
       accessory: 'none',
       phaseOffset: 0.14,
+      doorTargetId: childTarget?.id,
       segments: buildDistrictHouseVisitSegments(
         'childhood-lane',
-        pickInDistrict('childhood-lane', 0),
+        childTarget,
         [-27.5, -14.5],
-        0.55
+        0.55,
+        world
       ),
     },
     // 6 & 7: Childhood <-> Garden of Bonds Bridge Friends who cross Bridge #0, meet & converse
@@ -1796,11 +1954,13 @@ export function buildCitizenActors(
       style: 'coat',
       accessory: 'satchel',
       phaseOffset: 0.42,
+      doorTargetId: bondsTarget?.id,
       segments: buildDistrictHouseVisitSegments(
         'garden-of-bonds',
-        pickInDistrict('garden-of-bonds', 1),
+        bondsTarget,
         [9.2, -16.5],
-        -0.55
+        -0.55,
+        world
       ),
     },
     // 9 & 10: Learning Quarter Students meeting on Avenue, talking, and entering Heritage College
@@ -1813,16 +1973,15 @@ export function buildCitizenActors(
       style: 'coat',
       accessory: 'satchel',
       phaseOffset: 0,
+      doorTargetId: 'culture-college',
       segments: [
         { from: [21.0, -14.8], to: [21.0, -9.2], duration: 4.5, mode: 'walk' },
         { from: [21.0, -9.2], to: [21.0, -9.2], duration: 4.0, mode: 'talk', lookAt: [21.8, -9.2] },
         { from: [21.0, -9.2], to: [28.4, -9.0], duration: 4.4, mode: 'walk' },
         { from: [28.4, -9.0], to: [28.4, -4.4], duration: 3.4, mode: 'walk' },
-        { from: [28.4, -4.4], to: [26.8, -3.8], duration: 1.6, mode: 'walk' },
-        { from: [26.8, -3.8], to: [26.35, -3.6], duration: 1.0, mode: 'enter_door', lookAt: [26.2, -3.5] },
-        { from: [26.35, -3.6], to: [26.35, -3.6], duration: 2.8, mode: 'inside', lookAt: [26.2, -3.5] },
-        { from: [26.35, -3.6], to: [26.8, -3.8], duration: 1.0, mode: 'exit_door', lookAt: [28.4, -4.4] },
-        { from: [26.8, -3.8], to: [28.4, -4.4], duration: 1.6, mode: 'walk' },
+        { from: [28.4, -4.4], to: collegePorch, duration: 1.6, mode: 'walk' },
+        ...makeDoorVisitSegments(collegePorch, collegeInside, 'culture-college', [28.4, -4.4], 2.6),
+        { from: collegePorch, to: [28.4, -4.4], duration: 1.6, mode: 'walk' },
         { from: [28.4, -4.4], to: [28.4, -9.0], duration: 3.4, mode: 'walk' },
         { from: [28.4, -9.0], to: [21.0, -9.2], duration: 4.4, mode: 'walk' },
         { from: [21.0, -9.2], to: [21.0, -14.8], duration: 4.5, mode: 'walk' },
@@ -1837,11 +1996,26 @@ export function buildCitizenActors(
       style: 'saree',
       accessory: 'satchel',
       phaseOffset: 0,
-      segments: [
-        { from: [14.2, -9.2], to: [21.8, -9.2], duration: 4.5, mode: 'walk' },
-        { from: [21.8, -9.2], to: [21.8, -9.2], duration: 4.0, mode: 'talk', lookAt: [21.0, -9.2] },
-        { from: [21.8, -9.2], to: [14.2, -9.2], duration: 5.5, mode: 'walk' },
-      ],
+      ...(neoDoor ? { doorTargetId: 'lq-addon-neo-nw' } : {}),
+      segments: neoDoor
+        ? [
+            { from: [14.2, -9.2], to: [21.8, -9.2], duration: 4.5, mode: 'walk' },
+            { from: [21.8, -9.2], to: [21.8, -9.2], duration: 4.0, mode: 'talk', lookAt: [21.0, -9.2] },
+            { from: [21.8, -9.2], to: [neoDoor.x + neoDoor.nx * 0.72, neoDoor.z + neoDoor.nz * 0.72], duration: 3.6, mode: 'walk' },
+            ...makeDoorVisitSegments(
+              [neoDoor.x + neoDoor.nx * 0.72, neoDoor.z + neoDoor.nz * 0.72],
+              [neoDoor.x - neoDoor.nx * 0.28, neoDoor.z - neoDoor.nz * 0.28],
+              'lq-addon-neo-nw',
+              [21.8, -9.2],
+              2.5
+            ),
+            { from: [neoDoor.x + neoDoor.nx * 0.72, neoDoor.z + neoDoor.nz * 0.72], to: [14.2, -9.2], duration: 4.6, mode: 'walk' },
+          ]
+        : [
+            { from: [14.2, -9.2], to: [21.8, -9.2], duration: 4.5, mode: 'walk' },
+            { from: [21.8, -9.2], to: [21.8, -9.2], duration: 4.0, mode: 'talk', lookAt: [21.0, -9.2] },
+            { from: [21.8, -9.2], to: [14.2, -9.2], duration: 5.5, mode: 'walk' },
+          ],
     },
     // 11: Quiet Gardens Resident walking avenue and entering the White Marble Mosque ([4.7, 8.7])
     {
@@ -1853,13 +2027,12 @@ export function buildCitizenActors(
       style: 'panjabi',
       accessory: 'none',
       phaseOffset: 0.12,
+      doorTargetId: 'culture-mosque',
       segments: [
         { from: [-1.0, 5.8], to: [-1.0, 9.8], duration: 3.2, mode: 'walk' },
-        { from: [-1.0, 9.8], to: [4.2, 9.8], duration: 4.2, mode: 'walk' },
-        { from: [4.2, 9.8], to: [4.65, 8.95], duration: 1.0, mode: 'enter_door', lookAt: [4.7, 8.7] },
-        { from: [4.65, 8.95], to: [4.65, 8.95], duration: 3.4, mode: 'inside', lookAt: [4.7, 8.7] },
-        { from: [4.65, 8.95], to: [4.2, 9.8], duration: 1.0, mode: 'exit_door', lookAt: [-1.0, 9.8] },
-        { from: [4.2, 9.8], to: [-1.0, 9.8], duration: 4.2, mode: 'walk' },
+        { from: [-1.0, 9.8], to: mosquePorch, duration: 4.2, mode: 'walk' },
+        ...makeDoorVisitSegments(mosquePorch, mosqueInside, 'culture-mosque', [-1.0, 9.8], 3.2),
+        { from: mosquePorch, to: [-1.0, 9.8], duration: 4.2, mode: 'walk' },
         { from: [-1.0, 9.8], to: [-1.0, 5.8], duration: 3.2, mode: 'walk' },
       ],
     },
@@ -1907,25 +2080,27 @@ export function buildCitizenActors(
       style: 'coat',
       accessory: 'satchel',
       phaseOffset: 0.35,
+      doorTargetId: dreamTarget?.id,
       segments: buildDistrictHouseVisitSegments(
         'dream-district',
-        pickInDistrict('dream-district', 0),
+        dreamTarget,
         [27.8, 14.5],
-        0.55
+        0.55,
+        world
       ),
     },
   ];
-  return [...baseActors, groveStroller, plazaStationCrosser, ...customBridgeActors];
+  return [...baseActors, groveStroller, plazaStationCrosser, ...customBridgeActors].map((actor) => ({
+    ...actor,
+    segments: routeCitizenSegments(world, actor.segments, 0.22),
+  }));
 }
 
-const CITIZEN_ASSET_IDS: readonly AssetId[] = [
-  'citizen-01',
-  'citizen-02',
-  'citizen-03',
-  'citizen-04',
-  'citizen-05',
-  'citizen-06',
+const CITIZEN_VARIANT_CYCLE: ReadonlyArray<0 | 1 | 2 | 3 | 4 | 5> = [
+  0, 1, 2, 4, 3, 5, 1, 4,
 ];
+
+const CITIZEN_PROBE_POS = { x: 0, z: 0 };
 
 export const WalkingCitizens: React.FC<{
   buildings?: CityBuilding[];
@@ -1933,27 +2108,13 @@ export const WalkingCitizens: React.FC<{
   reducedMotion: boolean;
   onSelectMemory?: (memoryId: string) => void;
 }> = ({ buildings = [], customBridges = [], reducedMotion, onSelectMemory }) => {
-  const { tier } = useQualityTier();
-  const isRealistic = tier === 'realistic';
-  const c0 = useAssetAvailable(isRealistic ? 'citizen-01' : null);
-  const c1 = useAssetAvailable(isRealistic ? 'citizen-02' : null);
-  const c2 = useAssetAvailable(isRealistic ? 'citizen-03' : null);
-  const c3 = useAssetAvailable(isRealistic ? 'citizen-04' : null);
-  const c4 = useAssetAvailable(isRealistic ? 'citizen-05' : null);
-  const c5 = useAssetAvailable(isRealistic ? 'citizen-06' : null);
-  const citizenAvail = [
-    c0.high || c0.low,
-    c1.high || c1.low,
-    c2.high || c2.low,
-    c3.high || c3.low,
-    c4.high || c4.low,
-    c5.high || c5.low,
-  ];
-  const anyRealCitizen = isRealistic && citizenAvail.some(Boolean);
-
-  const actors = useMemo(
-    () => buildCitizenActors(buildings, customBridges),
+  const world = useMemo(
+    () => buildWorldColliders({ buildings, customBridges, includeDoorways: true }),
     [buildings, customBridges]
+  );
+  const actors = useMemo(
+    () => buildCitizenActors(buildings, customBridges, world),
+    [buildings, customBridges, world]
   );
   const rootRefs = useRef<Array<THREE.Group | null>>([]);
   const leftLegRefs = useRef<Array<THREE.Object3D | null>>([]);
@@ -1962,24 +2123,18 @@ export const WalkingCitizens: React.FC<{
   const rightArmRefs = useRef<Array<THREE.Object3D | null>>([]);
   const headRefs = useRef<Array<THREE.Group | null>>([]);
   const chatBubbleRefs = useRef<Array<THREE.Group | null>>([]);
-  const sharedMixersRef = useRef<Set<THREE.AnimationMixer>>(new Set());
-  const rigIntentsRef = useRef<RigClipIntent[]>([]);
-  const rigNearRef = useRef<boolean[]>([]);
-  const [rigStates, setRigStates] = useState<Array<{ active: boolean; clip: RigClipIntent }>>([]);
-  const camCheckAccumRef = useRef(0);
+  const citizenAnimRef = useRef<CitizenAnimState[]>([]);
 
-  useFrame(({ clock, camera }, delta) => {
+  useEffect(() => {
+    return () => {
+      actors.forEach((a) => liveActorRegistry.remove(a.id));
+    };
+  }, [actors]);
+
+  useFrame(({ clock }, delta) => {
     const dt = Math.min(delta, 0.05);
-    const t = reducedMotion ? 2.5 : clock.getElapsedTime();
-
-    if (!reducedMotion && sharedMixersRef.current.size > 0) {
-      sharedMixersRef.current.forEach((mixer) => mixer.update(dt));
-    }
-
-    let stateDirty = false;
-    camCheckAccumRef.current += dt;
-    const checkDist = camCheckAccumRef.current >= 0.35;
-    if (checkDist) camCheckAccumRef.current = 0;
+    const now = clock.elapsedTime;
+    const t = reducedMotion ? 2.5 : now;
 
     actors.forEach((actor, idx) => {
       const grp = rootRefs.current[idx];
@@ -1998,12 +2153,24 @@ export const WalkingCitizens: React.FC<{
       }
 
       const frac = activeSeg.duration > 0 ? cursor / activeSeg.duration : 0;
-      const x = activeSeg.from[0] + (activeSeg.to[0] - activeSeg.from[0]) * frac;
-      const z = activeSeg.from[1] + (activeSeg.to[1] - activeSeg.from[1]) * frac;
+      CITIZEN_PROBE_POS.x = activeSeg.from[0] + (activeSeg.to[0] - activeSeg.from[0]) * frac;
+      CITIZEN_PROBE_POS.z = activeSeg.from[1] + (activeSeg.to[1] - activeSeg.from[1]) * frac;
+
+      if (activeSeg.doorColliderId) {
+        doorwayRegistry.requestOpen(activeSeg.doorColliderId, now, 0.72);
+      }
+
+      const isInside = activeSeg.mode === 'inside' || activeSeg.mode === 'open_door_out';
+      if (!isInside && !activeSeg.isBridge) {
+        resolvePointAgainstWorld(world, CITIZEN_PROBE_POS, 0.2, {
+          bypassBoxId: activeSeg.doorColliderId,
+          includeDynamicCars: true,
+        });
+      }
 
       let yaw = grp.rotation.y;
       if (activeSeg.lookAt) {
-        yaw = Math.atan2(activeSeg.lookAt[0] - x, activeSeg.lookAt[1] - z);
+        yaw = Math.atan2(activeSeg.lookAt[0] - CITIZEN_PROBE_POS.x, activeSeg.lookAt[1] - CITIZEN_PROBE_POS.z);
       } else {
         const dx = activeSeg.to[0] - activeSeg.from[0];
         const dz = activeSeg.to[1] - activeSeg.from[1];
@@ -2012,54 +2179,55 @@ export const WalkingCitizens: React.FC<{
         }
       }
 
-      // Smooth doorway entry / exit scaling so citizens step inside & emerge cleanly
-      let bodyScale = 1;
-      if (activeSeg.mode === 'enter_door') {
-        bodyScale = Math.max(0.08, 1 - frac * 0.92);
-      } else if (activeSeg.mode === 'inside') {
-        bodyScale = 0.001;
-      } else if (activeSeg.mode === 'exit_door') {
-        bodyScale = Math.min(1, 0.08 + frac * 0.92);
-      }
-
       const isWalking =
         activeSeg.mode === 'walk' ||
         activeSeg.mode === 'enter_door' ||
         activeSeg.mode === 'exit_door';
       const isTalking = activeSeg.mode === 'talk';
 
-      const desiredIntent: RigClipIntent = isWalking ? 'walk' : isTalking ? 'talk' : 'idle';
-      if (anyRealCitizen) {
-        const variantIdx = idx % CITIZEN_ASSET_IDS.length;
-        const nearNow = checkDist
-          ? shouldUseAnimatedRig({
-              isRealistic,
-              hasAsset: citizenAvail[variantIdx],
-              index: idx,
-              distanceToCamera: camera.position.distanceTo(grp.position),
-              cap: MAX_ANIMATED_CITIZENS,
-              maxDistance: MAX_ANIMATED_DISTANCE,
-            })
-          : (rigNearRef.current[idx] ?? false);
-        if (rigNearRef.current[idx] !== nearNow || rigIntentsRef.current[idx] !== desiredIntent) {
-          rigNearRef.current[idx] = nearNow;
-          rigIntentsRef.current[idx] = desiredIntent;
-          stateDirty = true;
-        }
+      const desiredIntent = isWalking ? 'walk' : isTalking ? 'talk' : 'idle';
+      const variantIdx = CITIZEN_VARIANT_CYCLE[idx % CITIZEN_VARIANT_CYCLE.length];
+      let animState = citizenAnimRef.current[idx];
+      if (!animState) {
+        animState = {
+          mode: desiredIntent,
+          walkPhase: (actor.phaseOffset * 3.17 + idx * 0.29) % 1,
+        };
+        citizenAnimRef.current[idx] = animState;
+      }
+      animState.mode = desiredIntent;
+      if (!reducedMotion && isWalking) {
+        const segDist = Math.hypot(
+          activeSeg.to[0] - activeSeg.from[0],
+          activeSeg.to[1] - activeSeg.from[1]
+        );
+        const speed = activeSeg.duration > 0 ? segDist / activeSeg.duration : 1;
+        const isFemaleVariant = variantIdx === 1 || variantIdx === 4;
+        const cadence = Math.max(1.1, Math.min(1.7, speed * 0.95 + (isFemaleVariant ? 0.14 : 0)));
+        animState.walkPhase = (animState.walkPhase + dt * cadence) % 1;
       }
 
-      const usingRig = anyRealCitizen && (rigNearRef.current[idx] ?? false);
-      const stepBounce =
-        !reducedMotion && isWalking && !usingRig ? Math.abs(Math.sin(t * 7.8 + idx)) * 0.024 : 0;
       const baseDeckY = activeSeg.isBridge
         ? computeBridgeDeckY(activeSeg.from, activeSeg.to, frac)
         : 0.29;
-      grp.position.set(x, baseDeckY + stepBounce, z);
+      grp.position.set(CITIZEN_PROBE_POS.x, baseDeckY, CITIZEN_PROBE_POS.z);
+      grp.rotation.order = 'YXZ';
       grp.rotation.y = yaw;
-      grp.scale.setScalar(bodyScale);
-      grp.visible = bodyScale > 0.02;
+      grp.rotation.z = 0;
+      grp.rotation.x = 0;
+      grp.scale.setScalar(1);
+      grp.visible = !isInside;
 
-      if (!usingRig) {
+      liveActorRegistry.upsert(
+        actor.id,
+        'citizen',
+        CITIZEN_PROBE_POS.x,
+        CITIZEN_PROBE_POS.z,
+        0.22,
+        !isInside
+      );
+
+      {
         const stride = !reducedMotion && isWalking ? Math.sin(t * 7.8 + idx) * 0.48 : 0;
         const talkGesture =
           !reducedMotion && isTalking ? Math.sin(t * 4.5 + idx * 1.9) * 0.36 + 0.32 : 0;
@@ -2088,23 +2256,12 @@ export const WalkingCitizens: React.FC<{
         }
       }
     });
-
-    if (anyRealCitizen && stateDirty) {
-      setRigStates(
-        actors.map((_, idx) => ({
-          active: rigNearRef.current[idx] ?? false,
-          clip: rigIntentsRef.current[idx] ?? 'idle',
-        }))
-      );
-    }
   });
 
   return (
     <group>
       {actors.map((actor, idx) => {
-        const variantIdx = idx % CITIZEN_ASSET_IDS.length;
-        const rs = rigStates[idx];
-        const showRig = anyRealCitizen && rs?.active && citizenAvail[variantIdx];
+        const variantIdx = CITIZEN_VARIANT_CYCLE[idx % CITIZEN_VARIANT_CYCLE.length];
         const capsuleFallback = (
           <>
           {/* Soft ground contact shadow */}
@@ -2221,17 +2378,15 @@ export const WalkingCitizens: React.FC<{
               rootRefs.current[idx] = el;
             }}
           >
-            {showRig ? (
-              <AnimatedGlbActor
-                id={CITIZEN_ASSET_IDS[variantIdx]}
-                activeClip={rs.clip}
-                reducedMotion={reducedMotion}
-                sharedMixers={sharedMixersRef}
-                fallback={capsuleFallback}
-              />
-            ) : (
-              capsuleFallback
-            )}
+            <UploadedCitizenModel
+              variant={variantIdx}
+              gender={variantIdx === 1 || variantIdx === 4 ? 'female' : 'male'}
+              animStateRef={citizenAnimRef}
+              actorIndex={idx}
+              actorSeed={idx * 1.37}
+              reducedMotion={reducedMotion}
+              fallback={capsuleFallback}
+            />
 
           {/* Warm Animated Conversation Indicator When Talking Face-to-Face */}
           <group
@@ -2279,10 +2434,6 @@ export const WalkingCitizens: React.FC<{
 // ============================================================================
 // 6. INTERACTIVE SCULPTED 3D PLAZA CORNER STORES (Curved Awnings & Light ON/OFF)
 // ============================================================================
-const PLAZA_STORE_SLOTS: Array<{ id: string; x: number; z: number; rotY: number }> = [
-  { id: 'plaza-store-west', x: -3.2, z: -2.4, rotY: 0.35 },
-  { id: 'plaza-store-east', x: 3.2, z: -2.4, rotY: -0.35 },
-];
 
 function createBeveledBoxGeometry(w: number, h: number, d: number, bevel = 0.04): THREE.BufferGeometry {
   const b = Math.min(bevel, w * 0.15, h * 0.15, d * 0.15);
@@ -2308,7 +2459,7 @@ function createBeveledBoxGeometry(w: number, h: number, d: number, bevel = 0.04)
 }
 
 const SinglePlazaStore3D: React.FC<{
-  slot: { id: string; x: number; z: number; rotY: number };
+  slot: { id: string; x: number; z: number; rotY: number; variant: ShopVariant };
   lit: boolean;
   isLight: boolean;
   lightSwitchMode: boolean;
@@ -2343,101 +2494,33 @@ const SinglePlazaStore3D: React.FC<{
 
   return (
     <group position={[slot.x, 0.29, slot.z]} rotation={[0, slot.rotY, 0]}>
-      {/* Smooth chamfered stone curb */}
-      <mesh geometry={baseGeom} position={[0, 0.06, 0]} receiveShadow raycast={NOOP_RAYCAST}>
-        <meshStandardMaterial color={isLight ? '#CFC4B2' : '#414C5A'} roughness={0.82} />
-      </mesh>
-      {/* Rounded corner golden shop walls */}
-      <mesh geometry={bodyGeom} position={[0, 0.72, 0]} castShadow receiveShadow raycast={NOOP_RAYCAST}>
-        <meshStandardMaterial color="#EEBE63" roughness={0.62} />
-      </mesh>
-      {/* Stepped molded cornice & cream rooftop parapet */}
-      <mesh geometry={parapetGeom} position={[0, 1.38, 0]} castShadow raycast={NOOP_RAYCAST}>
-        <meshStandardMaterial color="#F2ECE0" roughness={0.64} />
-      </mesh>
-      <mesh position={[-0.22, 1.54, -0.15]} raycast={NOOP_RAYCAST}>
-        <boxGeometry args={[0.48, 0.16, 0.36]} />
-        <meshStandardMaterial color="#C8CED6" roughness={0.55} />
-      </mesh>
-      <mesh position={[-0.32, 1.63, -0.15]} raycast={NOOP_RAYCAST}>
-        <cylinderGeometry args={[0.09, 0.09, 0.04, 14]} />
-        <meshStandardMaterial color="#7C8794" roughness={0.5} />
-      </mesh>
-      <mesh position={[-0.12, 1.63, -0.15]} raycast={NOOP_RAYCAST}>
-        <cylinderGeometry args={[0.09, 0.09, 0.04, 14]} />
-        <meshStandardMaterial color="#7C8794" roughness={0.5} />
-      </mesh>
-
-      {/* Smooth curved quarter-barrel pink-and-white striped awnings */}
-      {[-0.45, -0.27, -0.09, 0.09, 0.27, 0.45].map((ax, i) => (
-        <mesh
-          key={i}
-          position={[ax, 0.86, 0.56]}
-          rotation={[0, 0, Math.PI / 2]}
-          raycast={NOOP_RAYCAST}
-        >
-          <cylinderGeometry args={[0.36, 0.36, 0.175, 16, 1, false, 0, Math.PI * 0.52]} />
-          <meshStandardMaterial
-            color={i % 2 === 0 ? '#E8738E' : '#F8F4EE'}
-            roughness={0.54}
-          />
-        </mesh>
-      ))}
-
-      {/* Storefront display window & door */}
-      <mesh position={[0.25, 0.54, 0.6]} raycast={NOOP_RAYCAST}>
-        <boxGeometry args={[0.58, 0.52, 0.04]} />
-        <meshStandardMaterial
-          color={glassColor}
-          emissive={glassEmissive}
-          emissiveIntensity={emissiveIntensity}
-          roughness={0.18}
-        />
-      </mesh>
-      <mesh position={[-0.36, 0.48, 0.6]} raycast={NOOP_RAYCAST}>
-        <boxGeometry args={[0.32, 0.6, 0.04]} />
-        <meshStandardMaterial
-          color={glassColor}
-          emissive={glassEmissive}
-          emissiveIntensity={emissiveIntensity}
-          roughness={0.18}
-        />
-      </mesh>
-      <mesh position={[-0.7, 0.78, 0]} raycast={NOOP_RAYCAST}>
-        <boxGeometry args={[0.04, 0.36, 0.4]} />
-        <meshStandardMaterial
-          color={glassColor}
-          emissive={glassEmissive}
-          emissiveIntensity={emissiveIntensity}
-          roughness={0.18}
-        />
-      </mesh>
-
-      {/* Ornamental corner lamp */}
-      <mesh position={[0.84, 0.56, 0.44]} raycast={NOOP_RAYCAST}>
-        <cylinderGeometry args={[0.032, 0.05, 0.9, 10]} />
-        <meshStandardMaterial color="#2D3540" roughness={0.45} metalness={0.6} />
-      </mesh>
-      <mesh position={[0.84, 1.06, 0.44]} raycast={NOOP_RAYCAST}>
-        <sphereGeometry args={[0.1, 12, 12]} />
-        <meshStandardMaterial
-          color={glassColor}
-          emissive={glassEmissive}
-          emissiveIntensity={lit ? (isLight ? 0.9 : 2.2) : 0}
-          roughness={0.2}
-        />
-      </mesh>
-
-      {/* Rounded garden hedge planters */}
-      <mesh
-        position={[0, 0.2, 0.76]}
-        rotation={[0, 0, Math.PI / 2]}
-        castShadow
-        raycast={NOOP_RAYCAST}
-      >
-        <capsuleGeometry args={[0.11, 1.08, 6, 10]} />
-        <meshStandardMaterial color="#6DB352" roughness={0.85} />
-      </mesh>
+      <UploadedShopModel
+        variant={slot.variant}
+        lit={lit}
+        isLight={isLight}
+        fallback={
+          <>
+            <mesh geometry={baseGeom} position={[0, 0.06, 0]} receiveShadow raycast={NOOP_RAYCAST}>
+              <meshStandardMaterial color={isLight ? '#CFC4B2' : '#414C5A'} roughness={0.82} />
+            </mesh>
+            <mesh geometry={bodyGeom} position={[0, 0.72, 0]} castShadow receiveShadow raycast={NOOP_RAYCAST}>
+              <meshStandardMaterial color="#EEBE63" roughness={0.62} />
+            </mesh>
+            <mesh geometry={parapetGeom} position={[0, 1.38, 0]} castShadow receiveShadow raycast={NOOP_RAYCAST}>
+              <meshStandardMaterial color="#F2ECE0" roughness={0.64} />
+            </mesh>
+            <mesh position={[0.25, 0.54, 0.6]} raycast={NOOP_RAYCAST}>
+              <boxGeometry args={[0.58, 0.52, 0.04]} />
+              <meshStandardMaterial
+                color={glassColor}
+                emissive={glassEmissive}
+                emissiveIntensity={emissiveIntensity}
+                roughness={0.18}
+              />
+            </mesh>
+          </>
+        }
+      />
 
       {hovered && (
         <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.02, 0]} raycast={NOOP_RAYCAST}>
@@ -2465,7 +2548,7 @@ const SinglePlazaStore3D: React.FC<{
           onSelectMemory(`elem-store-${slot.id}`);
         }}
       >
-        <boxGeometry args={[1.8, 1.56, 1.6]} />
+        <boxGeometry args={[slot.variant === 'shop-02' ? 2.4 : 1.85, 1.6, slot.variant === 'shop-02' ? 2.6 : 1.65]} />
         <meshBasicMaterial transparent opacity={0} depthWrite={false} />
       </mesh>
     </group>
@@ -2476,9 +2559,17 @@ export const InteractivePlazaStores: React.FC<{
   elementLights: Record<string, boolean>;
   isLight: boolean;
   lightSwitchMode?: boolean;
+  sceneTransforms?: Record<string, SceneItemTransform>;
   onToggleLight: (id: string) => void;
   onSelectMemory?: (memoryId: string) => void;
-}> = ({ elementLights, isLight, lightSwitchMode = false, onToggleLight, onSelectMemory }) => {
+}> = ({
+  elementLights,
+  isLight,
+  lightSwitchMode = false,
+  sceneTransforms,
+  onToggleLight,
+  onSelectMemory,
+}) => {
   const baseGeom = useMemo(() => createBeveledBoxGeometry(1.94, 0.14, 1.74, 0.035), []);
   const bodyGeom = useMemo(() => createBeveledBoxGeometry(1.4, 1.2, 1.2, 0.055), []);
   const parapetGeom = useMemo(() => createBeveledBoxGeometry(1.56, 0.16, 1.36, 0.035), []);
@@ -2493,20 +2584,38 @@ export const InteractivePlazaStores: React.FC<{
 
   return (
     <group>
-      {PLAZA_STORE_SLOTS.map((slot) => (
-        <SinglePlazaStore3D
-          key={slot.id}
-          slot={slot}
-          lit={elementLights[slot.id] ?? true}
-          isLight={isLight}
-          lightSwitchMode={lightSwitchMode}
-          baseGeom={baseGeom}
-          bodyGeom={bodyGeom}
-          parapetGeom={parapetGeom}
-          onToggleLight={onToggleLight}
-          onSelectMemory={onSelectMemory}
-        />
-      ))}
+      {PLAZA_STORE_SLOTS.map((slot) => {
+        const tf = resolveSceneItemTransform(
+          sceneTransforms,
+          slot.id,
+          slot.x,
+          slot.z - 1,
+          slot.rotY,
+          1
+        );
+        return (
+          <group
+            key={slot.id}
+            position={[tf.x, 0.29, tf.z + 1]}
+            rotation={[0, tf.rotation, 0]}
+            scale={tf.scale}
+          >
+            <group position={[0, -0.29, 0]}>
+              <SinglePlazaStore3D
+                slot={{ ...slot, x: 0, z: 0, rotY: 0 }}
+                lit={elementLights[slot.id] ?? true}
+                isLight={isLight}
+                lightSwitchMode={lightSwitchMode}
+                baseGeom={baseGeom}
+                bodyGeom={bodyGeom}
+                parapetGeom={parapetGeom}
+                onToggleLight={onToggleLight}
+                onSelectMemory={onSelectMemory}
+              />
+            </group>
+          </group>
+        );
+      })}
     </group>
   );
 };
@@ -2628,19 +2737,85 @@ export function buildCyclistActors(extraBridges: PlotBridgeSpec[] = []): Cyclist
   return [...baseCyclists, ...customCyclists];
 }
 
+const CYCLIST_PROBE_POS = { x: 0, z: 0 };
+
+function routeCyclistSegments(
+  world: WorldColliders,
+  segs: CyclistSegment[]
+): CyclistSegment[] {
+  const out: CyclistSegment[] = [];
+  for (const seg of segs) {
+    if (seg.isBridge) {
+      out.push(seg);
+      continue;
+    }
+    const pts = routeSegmentAroundWorld(
+      world,
+      seg.from[0],
+      seg.from[1],
+      seg.to[0],
+      seg.to[1],
+      0.26
+    );
+    if (pts.length <= 2) {
+      out.push(seg);
+      continue;
+    }
+    const totalLen = Math.max(
+      0.01,
+      pts.slice(0, -1).reduce((s, p, i) => s + Math.hypot(pts[i + 1][0] - p[0], pts[i + 1][1] - p[1]), 0)
+    );
+    for (let i = 0; i < pts.length - 1; i += 1) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      out.push({
+        ...seg,
+        from: a,
+        to: b,
+        duration: Math.max(0.22, seg.duration * (len / totalLen)),
+      });
+    }
+  }
+  return out;
+}
+
 export const BicycleRiders: React.FC<{
+  buildings?: CityBuilding[];
   customBridges?: PlotBridgeSpec[];
   reducedMotion: boolean;
   onSelectMemory?: (memoryId: string) => void;
-}> = ({ customBridges = [], reducedMotion, onSelectMemory }) => {
-  const cyclists = useMemo(() => buildCyclistActors(customBridges), [customBridges]);
+}> = ({ buildings = [], customBridges = [], reducedMotion, onSelectMemory }) => {
+  const world = useMemo(
+    () => buildWorldColliders({ buildings, customBridges, includeDoorways: false }),
+    [buildings, customBridges]
+  );
+  const cyclists = useMemo(
+    () =>
+      buildCyclistActors(customBridges).map((cyc) => ({
+        ...cyc,
+        segments: routeCyclistSegments(world, cyc.segments),
+      })),
+    [customBridges, world]
+  );
   const rootRefs = useRef<Array<THREE.Group | null>>([]);
   const frontWheelRefs = useRef<Array<THREE.Group | null>>([]);
   const rearWheelRefs = useRef<Array<THREE.Group | null>>([]);
   const leftKneeRefs = useRef<Array<THREE.Mesh | null>>([]);
   const rightKneeRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const cyclistPhysRef = useRef<CyclistPhysicsState[]>(
+    cyclists.map((_, i) => ({ wheelAngle: i * 1.4, crankAngle: i * 0.7, steerLean: 0 }))
+  );
+  const cyclistYawRef = useRef<number[]>([]);
 
-  useFrame(({ clock }) => {
+  useEffect(() => {
+    return () => {
+      cyclists.forEach((c) => liveActorRegistry.remove(c.id));
+    };
+  }, [cyclists]);
+
+  useFrame(({ clock }, delta) => {
+    const dt = Math.min(delta, 0.05);
     const t = reducedMotion ? 1.8 : clock.getElapsedTime();
     cyclists.forEach((cyc, idx) => {
       const grp = rootRefs.current[idx];
@@ -2659,20 +2834,48 @@ export const BicycleRiders: React.FC<{
       }
 
       const frac = active.duration > 0 ? cursor / active.duration : 0;
-      const x = active.from[0] + (active.to[0] - active.from[0]) * frac;
-      const z = active.from[1] + (active.to[1] - active.from[1]) * frac;
+      CYCLIST_PROBE_POS.x = active.from[0] + (active.to[0] - active.from[0]) * frac;
+      CYCLIST_PROBE_POS.z = active.from[1] + (active.to[1] - active.from[1]) * frac;
+      if (!active.isBridge) {
+        resolvePointAgainstWorld(world, CYCLIST_PROBE_POS, 0.24, { includeDynamicCars: true });
+      }
+      const x = CYCLIST_PROBE_POS.x;
+      const z = CYCLIST_PROBE_POS.z;
       const baseY = active.isBridge ? computeBridgeDeckY(active.from, active.to, frac) : 0.29;
+      liveActorRegistry.upsert(cyc.id, 'cyclist', x, z, 0.26, true);
       const dx = active.to[0] - active.from[0];
       const dz = active.to[1] - active.from[1];
-      const yaw = Math.hypot(dx, dz) > 0.01 ? Math.atan2(dx, dz) : grp.rotation.y;
+      const segDist = Math.hypot(dx, dz);
+      const targetYaw = segDist > 0.01 ? Math.atan2(dx, dz) : (cyclistYawRef.current[idx] ?? 0);
+      const prevYaw = cyclistYawRef.current[idx] ?? targetYaw;
+      const yawDiff = Math.atan2(Math.sin(targetYaw - prevYaw), Math.cos(targetYaw - prevYaw));
+      const smoothYaw = prevYaw + yawDiff * Math.min(1, dt * 8);
+      cyclistYawRef.current[idx] = smoothYaw;
+
+      // Speed-coupled rolling & pedaling physics (zero slip!) + corner lean banking
+      const speed = active.duration > 0 ? segDist / active.duration : 0;
+      const wheelR = BIKE_METRICS.wheelRadius * 0.88 * 0.46; // world tire radius ~0.141m
+      let ps = cyclistPhysRef.current[idx];
+      if (!ps) {
+        ps = { wheelAngle: idx * 1.4, crankAngle: idx * 0.7, steerLean: 0 };
+        cyclistPhysRef.current[idx] = ps;
+      }
+      if (!reducedMotion) {
+        const dWheel = (speed * dt) / wheelR;
+        ps.wheelAngle += dWheel;
+        ps.crankAngle = ps.wheelAngle / BIKE_METRICS.gearRatio;
+      }
+      const targetLean = reducedMotion ? 0 : Math.max(-0.18, Math.min(0.18, yawDiff * 0.45));
+      ps.steerLean += (targetLean - ps.steerLean) * Math.min(1, dt * 7);
 
       grp.position.set(x, baseY, z);
-      grp.rotation.set(0, yaw, 0);
+      grp.rotation.order = 'YXZ';
+      grp.rotation.set(0, smoothYaw, -ps.steerLean);
 
-      const spin = reducedMotion ? 0 : t * 8.5;
+      const spin = ps.wheelAngle;
       if (frontWheelRefs.current[idx]) frontWheelRefs.current[idx]!.rotation.x = spin;
       if (rearWheelRefs.current[idx]) rearWheelRefs.current[idx]!.rotation.x = spin;
-      const pedal = reducedMotion ? 0 : Math.sin(t * 7.2 + idx) * 0.45;
+      const pedal = Math.sin(ps.crankAngle) * 0.45;
       if (leftKneeRefs.current[idx]) leftKneeRefs.current[idx]!.rotation.x = pedal - 0.35;
       if (rightKneeRefs.current[idx]) rightKneeRefs.current[idx]!.rotation.x = -pedal - 0.35;
     });
@@ -2689,10 +2892,15 @@ export const BicycleRiders: React.FC<{
         >
           {/* Contact shadow */}
           <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.01, 0]} raycast={NOOP_RAYCAST}>
-            <circleGeometry args={[0.24, 14]} />
+            <circleGeometry args={[0.28, 14]} />
             <meshBasicMaterial color="#0A1016" transparent opacity={0.28} depthWrite={false} />
           </mesh>
 
+          <UploadedBoyCyclistModel
+            physicsRef={cyclistPhysRef}
+            actorIndex={idx}
+            fallback={
+              <>
           {/* Front & Rear Spoked Bicycle Wheels */}
           {[0.28, -0.28].map((wz, wIdx) => (
             <group
@@ -2790,6 +2998,9 @@ export const BicycleRiders: React.FC<{
               <meshStandardMaterial color="#231D1A" roughness={0.86} />
             </mesh>
           </group>
+              </>
+            }
+          />
 
           {onSelectMemory && (
             <mesh

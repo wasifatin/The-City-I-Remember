@@ -7,6 +7,8 @@ import { AuthModal } from '@/components/auth/AuthModal';
 import { EntranceSequence } from '@/components/experience/EntranceSequence';
 import { FloatingCityHud } from '@/components/experience/FloatingCityHud';
 import { FuturisticControls } from '@/components/experience/FuturisticControls';
+import { EnvironmentControls } from '@/components/experience/EnvironmentControls';
+import { LocationInfoPanel } from '@/components/experience/LocationInfoPanel';
 import { AriaGuide } from '@/components/experience/AriaGuide';
 import { WalkModeHud } from '@/components/experience/WalkModeHud';
 import { DiscoverPanel } from '@/components/explore/DiscoverPanel';
@@ -167,6 +169,8 @@ const CityWorkspace: React.FC = () => {
         <EntranceSequence />
         <FloatingCityHud />
         <FuturisticControls />
+        <EnvironmentControls />
+        <LocationInfoPanel />
         <AriaGuide />
         <WalkModeHud />
         {discoverOpen && <DiscoverPanel />}

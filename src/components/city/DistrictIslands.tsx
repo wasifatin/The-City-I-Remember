@@ -4,29 +4,47 @@ import * as THREE from 'three';
 import { DISTRICT_FOOTPRINTS } from '@/config/cityDistricts';
 import {
   BASE_CITY_BRIDGES,
-  computeBridgeDeckY,
   type CustomPlot,
   type PlotBridgeSpec,
 } from '@/config/expansionPlots';
+import {
+  computeShowcaseTreesAndLanterns,
+  SHOWCASE_BOATS,
+  SHOWCASE_DOCKS,
+} from '@/config/draggableSceneCatalog';
+import { resolveSceneItemTransform, type SceneItemTransform } from '@/config/worldElementsRegistry';
+import {
+  TexturedBridgeMesh,
+  TexturedPlotIslandMesh,
+} from '@/components/city/TexturedPlotAndBridge';
 import { createCityTextureSet } from '@/components/city/cityTextures';
 import { usePbrMaterial } from '@/components/city/pbrMaterials';
 import { createVariantBuildingBlueprints } from '@/components/city/buildingBlueprints';
 import {
   BicycleRiders,
+  BuildingDoorPortals,
   InteractivePlazaStores,
   InteractiveStreetLanterns,
   LivingStationsAndTrains,
   LivingTreesAndWind,
   LivingWaterfallFountain,
   WalkingCitizens,
-  type StreetLanternSpec,
-  type TreeSpec,
 } from '@/components/city/LivingWorldProps';
+import { CULTURAL_SHOWCASE_SLOTS } from '@/components/city/worldColliders';
+import {
+  UploadedChildModel,
+  UploadedPalmTreeModel,
+  UploadedPlaysetModel,
+  UploadedShaheedMinarModel,
+  UploadedStatueModel,
+  UploadedWoodenBoatModel,
+} from '@/components/city/UploadedCityAssets';
 import type { CityBuilding, District, DistrictId } from '@/lib/api/types';
 
 interface DistrictIslandsProps {
   themeMode?: 'dark' | 'light';
   isRainy?: boolean;
+  ambientStage?: number;
   districts: District[];
   buildings?: CityBuilding[];
   customPlots?: CustomPlot[];
@@ -36,47 +54,20 @@ interface DistrictIslandsProps {
   calmMode?: boolean;
   elementLights: Record<string, boolean>;
   lightSwitchMode?: boolean;
+  customizeMode?: boolean;
+  sceneTransforms?: Record<string, SceneItemTransform>;
+  selectedPlotId?: string | null;
   onSelectDistrict: (id: DistrictId) => void;
   onSelectCustomPlot?: (plotId: string) => void;
+  onStartDragPlot?: (plotId: string, plotName: string) => void;
   onSelectMemory?: (memoryId: string) => void;
   onToggleLight: (elementId: string) => void;
 }
 
-const TREE_OFFSETS: [number, number][] = [
-  [-7.2, -6.2],
-  [7.2, -5.8],
-  [-7.4, 5.8],
-  [6.6, 6.8],
-  [-4.2, -8.8],
-  [4.5, 8.6],
-  [-9.2, 0.8],
-  [8.8, -1.2],
-  [-6.2, -1.8],
-  [5.8, 1.8],
-];
-
-const LAMP_OFFSETS: [number, number][] = [
-  [-1.9, -1.9],
-  [1.9, 1.9],
-  [-5.4, 1.1],
-  [5.4, -1.1],
-  [1.1, -5.6],
-  [-1.1, 5.6],
-  [-8.6, 1.2],
-  [8.6, -1.2],
-];
-
-const MOORED_BOATS: { pos: [number, number]; rot: number; driftAmp: number; phase: number }[] = [
-  { pos: [-5.6, 4.8], rot: 0.4, driftAmp: 0.35, phase: 0 },
-  { pos: [4.8, 6.2], rot: -0.6, driftAmp: 0.28, phase: 1.4 },
-  { pos: [-11.8, 22.8], rot: 0.85, driftAmp: 0.45, phase: 2.2 },
-  { pos: [11.5, 22.4], rot: -0.45, driftAmp: 0.4, phase: 3.1 },
-  { pos: [-29.0, 2.5], rot: 1.2, driftAmp: 0.35, phase: 4.3 },
-];
-
 export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
   themeMode = 'dark',
   isRainy = false,
+  ambientStage = 2,
   districts,
   buildings = [],
   customPlots = [],
@@ -86,8 +77,12 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
   calmMode = false,
   elementLights,
   lightSwitchMode = false,
+  customizeMode = false,
+  sceneTransforms,
+  selectedPlotId = null,
   onSelectDistrict,
   onSelectCustomPlot,
+  onStartDragPlot,
   onSelectMemory,
   onToggleLight,
 }) => {
@@ -99,6 +94,8 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
   const stationRainRef = useRef<THREE.Points>(null);
   const swingLeftRef = useRef<THREE.Group>(null);
   const swingRightRef = useRef<THREE.Group>(null);
+  const swingLeftAngleRef = useRef(0);
+  const swingRightAngleRef = useRef(0);
   const slideChildRef = useRef<THREE.Group>(null);
   const chasingChild1Ref = useRef<THREE.Group>(null);
   const chasingChild2Ref = useRef<THREE.Group>(null);
@@ -125,98 +122,21 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
     [districts]
   );
 
-  // Build authentic Pictures #8, #9, #10 trees & Picture #4 interactive lanterns across all islands + Memory Plaza
-  const { trees, lanterns } = useMemo(() => {
-    const treeList: TreeSpec[] = [];
-    const lanternList: StreetLanternSpec[] = [];
-    let lIdx = 0;
-
-    mainDistricts.forEach((d, dIndex) => {
-      const fp = DISTRICT_FOOTPRINTS[d.id];
-      if (!fp) return;
-
-      TREE_OFFSETS.forEach(([ox, oz], i) => {
-        // Assign Picture #8 Emerald Spruce (0), #9 Golden Oak (1), #10 Scarlet Maple (2)
-        let species: 0 | 1 | 2 = ((dIndex + i) % 3) as 0 | 1 | 2;
-        if (d.id === 'quiet-gardens' || d.id === 'childhood-lane') {
-          species = i % 3 === 0 ? 0 : i % 3 === 1 ? 1 : 2;
-        } else if (d.id === 'learning-quarter') {
-          species = i % 2 === 0 ? 1 : 2;
-        }
-        treeList.push({
-          x: fp.centerX + ox,
-          z: fp.centerZ + oz,
-          species,
-          scale: 0.88 + ((dIndex + i) % 3) * 0.16,
-          phase: (dIndex * 1.3 + i * 0.85) % (Math.PI * 2),
-        });
-      });
-
-      LAMP_OFFSETS.forEach(([lx, lz], i) => {
-        lanternList.push({
-          id: `lantern-${lIdx}`,
-          x: fp.centerX + lx,
-          z: fp.centerZ + lz,
-          variant: ((dIndex + i) % 3) as 0 | 1 | 2,
-        });
-        lIdx += 1;
-      });
-    });
-
-    // Central Memory Plaza perimeter ornate lanterns (#4 picture styles)
-    const plazaLanternCoords: [number, number, 0 | 1 | 2][] = [
-      [-4.2, -4.6, 1],
-      [4.2, -4.6, 1],
-      [-4.4, 2.5, 0],
-      [4.4, 2.5, 0],
-      [-2.1, 2.7, 2],
-      [2.1, 2.7, 2],
-    ];
-    plazaLanternCoords.forEach(([lx, lz, v]) => {
-      lanternList.push({
-        id: `lantern-${lIdx}`,
-        x: lx,
-        z: lz,
-        variant: v,
-      });
-      lIdx += 1;
-    });
-
-    // Trees & ornamental lamps on user-created waterfront plots
-    customPlots.forEach((cp, cpIdx) => {
-      [
-        [-cp.radius * 0.52, -cp.radius * 0.52],
-        [cp.radius * 0.52, cp.radius * 0.52],
-        [-cp.radius * 0.52, cp.radius * 0.52],
-      ].forEach(([ox, oz], i) => {
-        treeList.push({
-          x: cp.centerX + ox,
-          z: cp.centerZ + oz,
-          species: ((cpIdx + i) % 3) as 0 | 1 | 2,
-          scale: 0.92,
-          phase: (cpIdx + i * 0.9) % (Math.PI * 2),
-        });
-      });
-      [
-        [-1.35, -1.35],
-        [1.35, 1.35],
-      ].forEach(([lx, lz], i) => {
-        lanternList.push({
-          id: `lantern-${lIdx}`,
-          x: cp.centerX + lx,
-          z: cp.centerZ + lz,
-          variant: ((cpIdx + i) % 3) as 0 | 1 | 2,
-        });
-        lIdx += 1;
-      });
-    });
-
-    return { trees: treeList, lanterns: lanternList };
-  }, [mainDistricts, customPlots]);
-
   const allBridges = useMemo(
     () => [...BASE_CITY_BRIDGES, ...customBridges],
     [customBridges]
+  );
+
+  const { trees, lanterns } = useMemo(
+    () =>
+      computeShowcaseTreesAndLanterns(
+        districts,
+        customPlots,
+        customBridges,
+        buildings,
+        sceneTransforms
+      ),
+    [districts, customPlots, customBridges, buildings, sceneTransforms]
   );
 
   const stationRainPositions = useMemo(() => {
@@ -236,11 +156,12 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
     const t = state.clock.elapsedTime;
     if (boatsGroupRef.current) {
       boatsGroupRef.current.children.forEach((boat, idx) => {
-        const spec = MOORED_BOATS[idx];
+        const spec = SHOWCASE_BOATS[idx];
         if (!spec) return;
+        const btf = resolveSceneItemTransform(sceneTransforms, spec.id, spec.pos[0], spec.pos[1], spec.rot, 1);
         boat.position.y = 0.04 + Math.sin(t * 1.4 + spec.phase) * 0.035;
         boat.rotation.z = Math.sin(t * 1.1 + spec.phase) * 0.04;
-        boat.position.x = spec.pos[0] + Math.sin(t * 0.35 + spec.phase) * spec.driftAmp;
+        boat.position.x = btf.x + Math.sin(t * 0.35 + spec.phase) * spec.driftAmp;
       });
     }
     if (stationRainRef.current) {
@@ -252,45 +173,60 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
       }
       posAttr.needsUpdate = true;
     }
-    // Childhood Lane animated playground swings, sliding child, and tag-chasing children
+    // Childhood Lane animated playground swings, sliding child (gravity accel), and tag-chasing children
     if (swingLeftRef.current) {
-      swingLeftRef.current.rotation.x = Math.sin(t * 2.5) * 0.48;
+      const aL = Math.sin(t * 2.5) * 0.48;
+      swingLeftAngleRef.current = aL;
+      swingLeftRef.current.rotation.x = aL;
     }
     if (swingRightRef.current) {
-      swingRightRef.current.rotation.x = Math.sin(t * 2.5 + Math.PI * 0.85) * 0.44;
+      const aR = Math.sin(t * 2.5 + Math.PI * 0.85) * 0.44;
+      swingRightAngleRef.current = aR;
+      swingRightRef.current.rotation.x = aR;
     }
     if (slideChildRef.current) {
-      const cyc = (t * 0.34) % 1;
+      // Exact climb -> platform walk -> curved metal chute descent on playset-structure.glb (x=-0.855)
+      const cyc = (t * 0.3) % 1;
       if (cyc < 0.28) {
-        // Climbing back behind slide ladder
         const f = cyc / 0.28;
-        slideChildRef.current.position.set(0.92, 0.22 + f * 0.54, -0.25 + f * 0.15);
+        slideChildRef.current.position.set(-0.855, 0.14 + f * 1.18, -1.92 + f * 0.06);
         slideChildRef.current.rotation.set(0, 0, 0);
-      } else if (cyc < 0.68) {
-        // Sliding smoothly down chute
-        const f = (cyc - 0.28) / 0.4;
-        slideChildRef.current.position.set(0.92, 0.76 - f * 0.52, -0.05 + f * 0.78);
-        slideChildRef.current.rotation.set(-0.35, 0, 0);
+      } else if (cyc < 0.42) {
+        const f = (cyc - 0.28) / 0.14;
+        slideChildRef.current.position.set(-0.855, 1.32, -1.86 + f * 1.42);
+        slideChildRef.current.rotation.set(0, 0, 0);
+      } else if (cyc < 0.72) {
+        // Curved chute profile: (-0.45,1.25) -> (0.28,1.02) -> (0.65,0.40) -> (1.05,0.22) -> (1.62,0.14)
+        const f = (cyc - 0.42) / 0.3;
+        const gFrac = f * f * (1.28 - 0.28 * f);
+        const zPos = -0.44 + gFrac * 2.06;
+        const yPos =
+          gFrac < 0.35
+            ? 1.24 - (gFrac / 0.35) * 0.24
+            : gFrac < 0.62
+              ? 1.0 - ((gFrac - 0.35) / 0.27) * 0.62
+              : 0.38 - ((gFrac - 0.62) / 0.38) * 0.24;
+        slideChildRef.current.position.set(-0.855, yPos, zPos);
+        slideChildRef.current.rotation.set(gFrac < 0.35 ? -0.25 : gFrac < 0.65 ? -0.55 : -0.15, 0, 0);
       } else {
-        // Running smoothly back around to climb again
-        const f = (cyc - 0.68) / 0.32;
-        slideChildRef.current.position.set(0.92 + Math.sin(f * Math.PI) * 0.28, 0.22, 0.73 - f * 0.98);
+        const f = (cyc - 0.72) / 0.28;
+        slideChildRef.current.position.set(-0.855 - Math.sin(f * Math.PI) * 0.72, 0.14, 1.62 - f * 3.54);
         slideChildRef.current.rotation.set(0, Math.PI, 0);
       }
     }
     if (chasingChild1Ref.current && chasingChild2Ref.current) {
-      const a1 = t * 1.45;
+      const a1 = t * 1.25;
       const a2 = a1 - 0.85;
-      const r = 1.05;
+      const r = 1.95;
       chasingChild1Ref.current.position.set(
         Math.cos(a1) * r,
-        0.18 + Math.abs(Math.sin(t * 9)) * 0.04,
+        0.04 + Math.abs(Math.sin(t * 9)) * 0.04,
         Math.sin(a1) * r
       );
       chasingChild1Ref.current.rotation.y = -a1;
       chasingChild2Ref.current.position.set(
         Math.cos(a2) * r,
-        0.18 + Math.abs(Math.cos(t * 9)) * 0.04,
+        0.04 + Math.abs(Math.cos(t * 9)) * 0.04,
         Math.sin(a2) * r
       );
       chasingChild2Ref.current.rotation.y = -a2;
@@ -328,12 +264,15 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
     polygonOffsetUnits: -1,
   });
   const pbrGrassMat = usePbrMaterial('tex-grass', {
-    color: isLight ? '#6F9976' : '#55785D',
-    roughness: 0.94,
+    color: isLight ? '#C9DFBE' : '#8BA886',
+    roughness: 0.96,
+    skipRoughnessMap: true,
+    normalScale: 0.28,
+    envMapIntensity: 0.22,
     worldSpaceUv: true,
     worldUvScale: 0.42,
     macroNoise: true,
-    macroStrength: 0.11,
+    macroStrength: 0.08,
   });
   const pbrSandMat = usePbrMaterial('tex-sand', {
     color: isLight ? '#D4BF99' : '#BFA882',
@@ -511,20 +450,28 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
         </mesh>
 
         {/* Central Memory Plaza Hero 3-Tier Classical Waterfall Fountain (Picture #5) */}
-        <LivingWaterfallFountain
-          position={[0, 0.285, -0.4]}
-          scale={1.15}
-          reducedMotion={reducedMotion}
-          isLight={isLight}
-          memoryId="elem-fountain-plaza"
-          onSelectMemory={onSelectMemory}
-        />
+        {(() => {
+          const ftf = resolveSceneItemTransform(sceneTransforms, 'plaza-fountain', 0, -1.4, 0, 1.15);
+          return (
+            <group rotation={[0, ftf.rotation, 0]}>
+              <LivingWaterfallFountain
+                position={[ftf.x, 0.285, ftf.z + 1]}
+                scale={ftf.scale}
+                reducedMotion={reducedMotion}
+                isLight={isLight}
+                memoryId="elem-fountain-plaza"
+                onSelectMemory={onSelectMemory}
+              />
+            </group>
+          );
+        })()}
 
         {/* Interactive Central Plaza Corner Stores (Picture #3, click for memory or switch lights) */}
         <InteractivePlazaStores
           elementLights={elementLights}
           isLight={isLight}
           lightSwitchMode={lightSwitchMode}
+          sceneTransforms={sceneTransforms}
           onToggleLight={onToggleLight}
           onSelectMemory={onSelectMemory}
         />
@@ -534,7 +481,10 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
           <boxGeometry args={[3.2, 0.2, 1.4]} />
           <meshStandardMaterial color="#44525E" />
         </mesh>
-        <group position={[0, 0.32, 3.8]}>
+        {(() => {
+          const ttf = resolveSceneItemTransform(sceneTransforms, 'plaza-torii', 0, 2.8, 0, 1);
+          return (
+        <group position={[ttf.x, 0.32, ttf.z + 1]} rotation={[0, ttf.rotation, 0]} scale={ttf.scale}>
           <mesh position={[-1.05, 0.78, 0]}>
             <cylinderGeometry args={[0.09, 0.11, 1.55, 8]} />
             <meshStandardMaterial color="#A83C34" roughness={0.6} />
@@ -552,48 +502,52 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
             <meshStandardMaterial color="#252D35" />
           </mesh>
         </group>
+        );
+      })()}
       </group>
 
       {/* Harbor Sandbar Islet with Realistic Palm Tree & Warm Lantern */}
-      <group position={[-0.5, 0.08, 6.2]}>
+      {(() => {
+        const stf = resolveSceneItemTransform(sceneTransforms, 'sandbar-palm', -0.5, 6.2, 0, 1);
+        return (
+      <group position={[stf.x, 0.08, stf.z]} rotation={[0, stf.rotation, 0]} scale={stf.scale}>
         <mesh receiveShadow material={pbrSandMat ?? undefined}>
           <cylinderGeometry args={[1.65, 2.08, 0.22, 24]} />
           {!pbrSandMat && <meshStandardMaterial color="#C8B18B" roughness={0.92} />}
         </mesh>
-        {/* Slightly curved leaning palm trunk */}
-        <mesh position={[-0.42, 0.36, -0.28]} rotation={[0.08, 0, -0.14]} castShadow>
-          <cylinderGeometry args={[0.065, 0.11, 0.72, 12]} />
-          <meshStandardMaterial color="#71563E" roughness={0.9} />
-        </mesh>
-        <mesh position={[-0.32, 0.88, -0.24]} rotation={[0.12, 0, -0.2]} castShadow>
-          <cylinderGeometry args={[0.048, 0.065, 0.45, 12]} />
-          <meshStandardMaterial color="#7C5E44" roughness={0.9} />
-        </mesh>
-        {/* Arching radiating palm fronds */}
-        {[0, 1, 2, 3, 4, 5].map((fi) => {
-          const ang = (fi / 6) * Math.PI * 2 + 0.3;
-          return (
-            <group key={fi} position={[-0.28, 1.08, -0.2]} rotation={[0, ang, 0]}>
-              <mesh position={[0.32, 0.02, 0]} rotation={[0, 0, -0.28]} castShadow>
-                <capsuleGeometry args={[0.075, 0.48, 5, 8]} />
-                <meshStandardMaterial color="#3F7854" roughness={0.82} />
-              </mesh>
-            </group>
-          );
-        })}
+        <group position={[-0.36, 0.1, -0.24]}>
+          <UploadedPalmTreeModel
+            scale={0.95}
+            phase={0.8}
+            reducedMotion={reducedMotion}
+            calmMode={calmMode}
+            fallback={
+              <>
+                <mesh position={[0, 0.26, 0]} rotation={[0.08, 0, -0.14]} castShadow>
+                  <cylinderGeometry args={[0.065, 0.11, 0.72, 12]} />
+                  <meshStandardMaterial color="#71563E" roughness={0.9} />
+                </mesh>
+                <mesh position={[0.1, 0.78, 0.04]} rotation={[0.12, 0, -0.2]} castShadow>
+                  <cylinderGeometry args={[0.048, 0.065, 0.45, 12]} />
+                  <meshStandardMaterial color="#7C5E44" roughness={0.9} />
+                </mesh>
+              </>
+            }
+          />
+        </group>
         <mesh position={[0.3, 0.2, 0.25]}>
           <sphereGeometry args={[0.13, 12, 12]} />
           <meshStandardMaterial color="#FFD898" emissive="#EA9E4A" emissiveIntensity={2.0} />
         </mesh>
       </group>
+        );
+      })()}
 
       {/* Moored Wooden Docks along Harbor Bay */}
-      {[
-        [-11.2, 4.5, 0.15],
-        [-7.6, 17.5, -0.2],
-        [9.8, 17.8, 0.3],
-      ].map(([x, z, rot], i) => (
-        <group key={`dock-${i}`} position={[x, 0.18, z]} rotation={[0, rot, 0]}>
+      {SHOWCASE_DOCKS.map((d) => {
+        const dtf = resolveSceneItemTransform(sceneTransforms, d.id, d.x, d.z, d.rot, 1);
+        return (
+        <group key={d.id} position={[dtf.x, 0.18, dtf.z]} rotation={[0, dtf.rotation, 0]} scale={dtf.scale}>
           <mesh receiveShadow>
             <boxGeometry args={[1.6, 0.12, 3.2]} />
             <meshStandardMaterial color="#6E523B" roughness={0.88} />
@@ -607,15 +561,19 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
             <meshStandardMaterial color="#FFF0C6" emissive="#D6B574" emissiveIntensity={1.8} />
           </mesh>
         </group>
-      ))}
+        );
+      })}
 
-      {/* Gentle Floating Wooden Bengali Sampan Boats & Stepped River Ghat */}
+      {/* Gentle Floating Wooden Rowboats with Oars & Stepped River Ghat */}
       <group ref={boatsGroupRef}>
-        {MOORED_BOATS.map((b, idx) => (
+        {SHOWCASE_BOATS.map((b, idx) => {
+          const btf = resolveSceneItemTransform(sceneTransforms, b.id, b.pos[0], b.pos[1], b.rot, 1);
+          return (
           <group
-            key={idx}
-            position={[b.pos[0], 0.06, b.pos[1]]}
-            rotation={[0, b.rot, 0]}
+            key={b.id || idx}
+            position={[btf.x, 0.04, btf.z]}
+            rotation={[0, btf.rotation, 0]}
+            scale={btf.scale}
             onPointerOver={(e) => {
               e.stopPropagation();
               document.body.style.cursor = 'pointer';
@@ -629,28 +587,41 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
               onSelectMemory?.('elem-boat-harbor');
             }}
           >
-            {/* Curved wooden boat hull */}
-            <mesh scale={[0.52, 0.36, 1.38]} castShadow>
-              <sphereGeometry args={[0.56, 14, 10]} />
-              <meshStandardMaterial color="#694B35" roughness={0.8} />
-            </mesh>
-            {/* Bamboo arched sail hood (chhai canopy) */}
-            <mesh position={[0, 0.22, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
-              <cylinderGeometry args={[0.25, 0.25, 0.56, 12, 1, false, -Math.PI * 0.42, Math.PI * 0.84]} />
-              <meshStandardMaterial color="#B89B74" roughness={0.86} />
-            </mesh>
-            <mesh position={[0, 0.26, -0.58]}>
-              <sphereGeometry args={[0.085, 10, 10]} />
+            <UploadedWoodenBoatModel
+              fallback={
+                <>
+                  <mesh scale={[0.52, 0.36, 1.38]} castShadow>
+                    <sphereGeometry args={[0.56, 14, 10]} />
+                    <meshStandardMaterial color="#694B35" roughness={0.8} />
+                  </mesh>
+                  <mesh position={[0, 0.22, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+                    <cylinderGeometry args={[0.25, 0.25, 0.56, 12, 1, false, -Math.PI * 0.42, Math.PI * 0.84]} />
+                    <meshStandardMaterial color="#B89B74" roughness={0.86} />
+                  </mesh>
+                </>
+              }
+            />
+            <mesh position={[0, 0.28, -0.78]}>
+              <sphereGeometry args={[0.068, 10, 10]} />
               <meshStandardMaterial color="#FFF0C8" emissive="#F2B863" emissiveIntensity={1.9} />
             </mesh>
+            <mesh position={[0, 0.16, 0]}>
+              <boxGeometry args={[1.35, 0.42, 1.85]} />
+              <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+            </mesh>
           </group>
-        ))}
+          );
+        })}
       </group>
 
       {/* Stepped Brick Riverside Ghat descending softly to bay */}
+      {(() => {
+        const gtf = resolveSceneItemTransform(sceneTransforms, 'ghat-harbor', -1.0, 2.8, 0, 1);
+        return (
       <group
-        position={[-1.0, 0.04, 2.8]}
-        rotation={[0, 0, 0]}
+        position={[gtf.x, 0.04, gtf.z]}
+        rotation={[0, gtf.rotation, 0]}
+        scale={gtf.scale}
         onPointerOver={(e) => {
           e.stopPropagation();
           document.body.style.cursor = 'pointer';
@@ -675,21 +646,27 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
           </mesh>
         ))}
       </group>
+        );
+      })()}
 
-      {/* Bangladeshi Cultural Showcase Landmarks cleanly situated in scenic district garden corners */}
-      {[
-        { key: 'mosque' as const, memoryId: 'elem-mosque-quiet', pos: [4.7, 0.29, 8.7] as [number, number, number], rotY: -0.65, scale: 0.78 },
-        { key: 'shaheed_monument' as const, memoryId: 'elem-shaheed-learning', pos: [15.4, 0.29, -14.4] as [number, number, number], rotY: -0.55, scale: 0.78 },
-        { key: 'bazaar' as const, memoryId: 'elem-bazaar-bonds', pos: [-4.6, 0.29, -22.2] as [number, number, number], rotY: 0.5, scale: 0.8 },
-        { key: 'college' as const, memoryId: 'elem-college-learning', pos: [26.2, 0.29, -3.5] as [number, number, number], rotY: -0.95, scale: 0.75 },
-      ].map((item) => {
+      {/* Bangladeshi Cultural Showcase Landmarks (real Central Shaheed Minar model + Mosque + College) */}
+      {CULTURAL_SHOWCASE_SLOTS.map((item) => {
         const bp = culturalBlueprints[item.key];
+        const tf = resolveSceneItemTransform(
+          sceneTransforms,
+          `culture-${item.key}`,
+          item.pos[0],
+          item.pos[2],
+          item.rotY,
+          item.scale
+        );
+        const isShaheed = item.key === 'shaheed_monument';
         return (
           <group
             key={`culture-${item.key}`}
-            position={item.pos}
-            rotation={[0, item.rotY, 0]}
-            scale={item.scale}
+            position={[tf.x, item.pos[1], tf.z]}
+            rotation={[0, tf.rotation, 0]}
+            scale={isShaheed ? tf.scale * 0.92 : tf.scale}
             onPointerOver={(e) => {
               e.stopPropagation();
               document.body.style.cursor = 'pointer';
@@ -703,154 +680,192 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
               onSelectMemory?.(item.memoryId);
             }}
           >
-            <mesh geometry={bp.walls} castShadow receiveShadow>
-              <meshStandardMaterial color={bp.wallColor} roughness={0.78} />
-            </mesh>
-            <mesh geometry={bp.roof} castShadow>
-              <meshStandardMaterial color={bp.roofColor} roughness={0.62} />
-            </mesh>
-            {bp.accent && (
-              <mesh geometry={bp.accent} castShadow>
-                <meshStandardMaterial color={bp.accentColor ?? '#4E7D54'} roughness={0.82} />
-              </mesh>
+            {isShaheed ? (
+              <>
+                <UploadedShaheedMinarModel
+                  isLight={isLight}
+                  fallback={
+                    <>
+                      <mesh geometry={bp.walls} castShadow receiveShadow>
+                        <meshStandardMaterial color={bp.wallColor} roughness={0.78} />
+                      </mesh>
+                      <mesh geometry={bp.roof} castShadow>
+                        <meshStandardMaterial color={bp.roofColor} roughness={0.62} />
+                      </mesh>
+                    </>
+                  }
+                />
+                {!isLight && (
+                  <pointLight position={[0, 1.8, 1.2]} color="#FF8E6B" intensity={1.3} distance={6.5} decay={2} />
+                )}
+                <mesh position={[0, 0.9, 0]}>
+                  <cylinderGeometry args={[1.55, 1.55, 1.9, 10]} />
+                  <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+                </mesh>
+              </>
+            ) : (
+              <>
+                <mesh geometry={bp.walls} castShadow receiveShadow>
+                  <meshStandardMaterial color={bp.wallColor} roughness={0.78} />
+                </mesh>
+                <mesh geometry={bp.roof} castShadow>
+                  <meshStandardMaterial color={bp.roofColor} roughness={0.62} />
+                </mesh>
+                {bp.accent && (
+                  <mesh geometry={bp.accent} castShadow>
+                    <meshStandardMaterial color={bp.accentColor ?? '#4E7D54'} roughness={0.82} />
+                  </mesh>
+                )}
+                <mesh geometry={bp.windows}>
+                  <meshStandardMaterial
+                    color="#FFE7A6"
+                    emissive="#D6B574"
+                    emissiveIntensity={isLight ? 0.25 : 1.5}
+                  />
+                </mesh>
+              </>
             )}
-            <mesh geometry={bp.windows}>
-              <meshStandardMaterial
-                color="#FFE7A6"
-                emissive="#D6B574"
-                emissiveIntensity={isLight ? 0.25 : 1.5}
-              />
-            </mesh>
           </group>
         );
       })}
 
-      {/* Childhood Lane: Smooth Playground Park with Swinging Children, Slide & Chasing Kids */}
-      <group
-        position={[childhoodFp.centerX, 0.3, childhoodFp.centerZ]}
-        onPointerOver={(e) => {
-          e.stopPropagation();
-          document.body.style.cursor = 'pointer';
-        }}
-        onPointerOut={(e) => {
-          e.stopPropagation();
-          document.body.style.cursor = 'auto';
-        }}
-        onClick={(e) => {
-          e.stopPropagation();
-          onSelectMemory?.('elem-playground-childhood');
-        }}
-      >
-        {/* Turned A-frame swing gantry */}
-        <mesh position={[-0.6, 0.65, 0]} castShadow>
-          <cylinderGeometry args={[0.04, 0.05, 1.3, 12]} />
-          <meshStandardMaterial color="#7E5447" roughness={0.65} />
-        </mesh>
-        <mesh position={[0.6, 0.65, 0]} castShadow>
-          <cylinderGeometry args={[0.04, 0.05, 1.3, 12]} />
-          <meshStandardMaterial color="#7E5447" roughness={0.65} />
-        </mesh>
-        <mesh position={[0, 1.28, 0]} rotation={[0, 0, Math.PI / 2]} castShadow>
-          <cylinderGeometry args={[0.042, 0.042, 1.3, 12]} />
-          <meshStandardMaterial color="#F4C86A" roughness={0.45} />
-        </mesh>
+      {/* Childhood Lane: Uploaded Wooden Playset Park with Animated Swinging, Climbing/Sliding & Chasing Children */}
+      {(() => {
+        const ptf = resolveSceneItemTransform(
+          sceneTransforms,
+          'childhood-playset',
+          childhoodFp.centerX,
+          childhoodFp.centerZ,
+          0,
+          1
+        );
+        return (
+          <group position={[childhoodFp.centerX, 0.3, childhoodFp.centerZ]}>
+            <group
+              position={[ptf.x - childhoodFp.centerX, 0, ptf.z - childhoodFp.centerZ]}
+              rotation={[0, ptf.rotation, 0]}
+              scale={ptf.scale}
+              onPointerOver={(e) => {
+                e.stopPropagation();
+                document.body.style.cursor = 'pointer';
+              }}
+              onPointerOut={(e) => {
+                e.stopPropagation();
+                document.body.style.cursor = 'auto';
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelectMemory?.('elem-playground-childhood');
+              }}
+            >
+        <group scale={0.78}>
+          <UploadedPlaysetModel
+            fallback={
+              <mesh position={[0, 0.65, 0]} castShadow>
+                <boxGeometry args={[2.2, 1.3, 2.2]} />
+                <meshStandardMaterial color="#8B6342" roughness={0.8} />
+              </mesh>
+            }
+          />
 
-        {/* Left Pivoted Swing + Swinging Child */}
-        <group ref={swingLeftRef} position={[-0.25, 1.26, 0]}>
-          <mesh position={[-0.08, -0.42, 0]}>
-            <cylinderGeometry args={[0.01, 0.01, 0.84, 6]} />
-            <meshStandardMaterial color="#C8CED6" metalness={0.7} />
-          </mesh>
-          <mesh position={[0.08, -0.42, 0]}>
-            <cylinderGeometry args={[0.01, 0.01, 0.84, 6]} />
-            <meshStandardMaterial color="#C8CED6" metalness={0.7} />
-          </mesh>
-          <mesh position={[0, -0.84, 0]}>
-            <boxGeometry args={[0.22, 0.035, 0.14]} />
-            <meshStandardMaterial color="#D97252" />
-          </mesh>
-          {/* Seated child figure */}
-          <mesh position={[0, -0.71, -0.01]} castShadow>
-            <capsuleGeometry args={[0.052, 0.1, 4, 8]} />
-            <meshStandardMaterial color="#E69D6C" />
-          </mesh>
-          <mesh position={[0, -0.57, 0]} castShadow>
-            <sphereGeometry args={[0.052, 10, 10]} />
-            <meshStandardMaterial color="#F0CCB0" />
-          </mesh>
+          {/* Left Pivoted Swing hanging from real SwingBeam collar (x=-0.014, y=1.93, z=-0.535) */}
+          <group ref={swingLeftRef} position={[-0.014, 1.93, -0.535]}>
+            <mesh position={[-0.2, -0.695, 0]}>
+              <cylinderGeometry args={[0.013, 0.013, 1.39, 6]} />
+              <meshStandardMaterial color="#9E8968" roughness={0.9} />
+            </mesh>
+            <mesh position={[0.2, -0.695, 0]}>
+              <cylinderGeometry args={[0.013, 0.013, 1.39, 6]} />
+              <meshStandardMaterial color="#9E8968" roughness={0.9} />
+            </mesh>
+            <mesh position={[0, -1.39, 0]} castShadow>
+              <boxGeometry args={[0.44, 0.055, 0.25]} />
+              <meshStandardMaterial color="#B57E48" roughness={0.78} />
+            </mesh>
+            <group position={[0, -1.55, -0.01]} scale={1.18}>
+              <UploadedChildModel
+                variant="boy-hoodie"
+                mode="swing"
+                swingAngleRef={swingLeftAngleRef}
+                seed={0.1}
+                reducedMotion={reducedMotion}
+                fallback={null}
+              />
+            </group>
+          </group>
+
+          {/* Right Pivoted Swing hanging from real SwingBeam collar (x=0.794, y=1.93, z=-0.535) */}
+          <group ref={swingRightRef} position={[0.794, 1.93, -0.535]}>
+            <mesh position={[-0.2, -0.695, 0]}>
+              <cylinderGeometry args={[0.013, 0.013, 1.39, 6]} />
+              <meshStandardMaterial color="#9E8968" roughness={0.9} />
+            </mesh>
+            <mesh position={[0.2, -0.695, 0]}>
+              <cylinderGeometry args={[0.013, 0.013, 1.39, 6]} />
+              <meshStandardMaterial color="#9E8968" roughness={0.9} />
+            </mesh>
+            <mesh position={[0, -1.39, 0]} castShadow>
+              <boxGeometry args={[0.44, 0.055, 0.25]} />
+              <meshStandardMaterial color="#B57E48" roughness={0.78} />
+            </mesh>
+            <group position={[0, -1.55, -0.01]} scale={1.18}>
+              <UploadedChildModel
+                variant="girl-jeans"
+                mode="swing"
+                swingAngleRef={swingRightAngleRef}
+                seed={1.3}
+                reducedMotion={reducedMotion}
+                fallback={null}
+              />
+            </group>
+          </group>
+
+          {/* Climbing rope ladder -> platform -> curved metal chute slide child */}
+          <group ref={slideChildRef} position={[-0.855, 0.65, 0.45]}>
+            <group scale={1.15}>
+              <UploadedChildModel
+                variant="girl-jeans"
+                mode="slide"
+                seed={2.1}
+                reducedMotion={reducedMotion}
+                fallback={null}
+              />
+            </group>
+          </group>
+
+          {/* Two Children Chasing around the Wooden Playset */}
+          <group ref={chasingChild1Ref} position={[1.95, 0.04, 0]}>
+            <group scale={1.15}>
+              <UploadedChildModel
+                variant="boy-tshirt"
+                mode="run"
+                runSpeed={1.75}
+                seed={0.4}
+                reducedMotion={reducedMotion}
+                fallback={null}
+              />
+            </group>
+          </group>
+          <group ref={chasingChild2Ref} position={[0, 0.04, 1.95]}>
+            <group scale={1.15}>
+              <UploadedChildModel
+                variant="girl-dress"
+                mode="run"
+                runSpeed={1.65}
+                seed={0.9}
+                reducedMotion={reducedMotion}
+                fallback={null}
+              />
+            </group>
+          </group>
         </group>
 
-        {/* Right Pivoted Swing + Swinging Child */}
-        <group ref={swingRightRef} position={[0.25, 1.26, 0]}>
-          <mesh position={[-0.08, -0.42, 0]}>
-            <cylinderGeometry args={[0.01, 0.01, 0.84, 6]} />
-            <meshStandardMaterial color="#C8CED6" metalness={0.7} />
-          </mesh>
-          <mesh position={[0.08, -0.42, 0]}>
-            <cylinderGeometry args={[0.01, 0.01, 0.84, 6]} />
-            <meshStandardMaterial color="#C8CED6" metalness={0.7} />
-          </mesh>
-          <mesh position={[0, -0.84, 0]}>
-            <boxGeometry args={[0.22, 0.035, 0.14]} />
-            <meshStandardMaterial color="#D97252" />
-          </mesh>
-          {/* Seated child figure */}
-          <mesh position={[0, -0.71, -0.01]} castShadow>
-            <capsuleGeometry args={[0.052, 0.1, 4, 8]} />
-            <meshStandardMaterial color="#5889B8" />
-          </mesh>
-          <mesh position={[0, -0.57, 0]} castShadow>
-            <sphereGeometry args={[0.052, 10, 10]} />
-            <meshStandardMaterial color="#E2B390" />
-          </mesh>
-        </group>
-
-        {/* Smooth Park Slide + Ladder & Animated Sliding Child */}
-        <mesh position={[0.92, 0.42, -0.18]} castShadow>
-          <cylinderGeometry args={[0.03, 0.035, 0.72, 8]} />
-          <meshStandardMaterial color="#7E5447" />
+        {/* Soft flat sand base apron beneath the wooden playset */}
+        <mesh position={[0, 0.018, 0]} receiveShadow>
+          <cylinderGeometry args={[1.95, 2.05, 0.036, 32]} />
+          <meshStandardMaterial color="#C8B189" roughness={0.92} />
         </mesh>
-        <mesh position={[0.92, 0.46, 0.28]} rotation={[0.64, 0, 0]} castShadow>
-          <boxGeometry args={[0.24, 0.04, 0.92]} />
-          <meshStandardMaterial color="#679EC4" roughness={0.28} metalness={0.42} />
-        </mesh>
-        <group ref={slideChildRef} position={[0.92, 0.3, 0.4]}>
-          <mesh position={[0, 0.14, 0]} castShadow>
-            <capsuleGeometry args={[0.048, 0.09, 4, 8]} />
-            <meshStandardMaterial color="#D66B7A" />
-          </mesh>
-          <mesh position={[0, 0.27, 0]} castShadow>
-            <sphereGeometry args={[0.048, 10, 10]} />
-            <meshStandardMaterial color="#EAC09F" />
-          </mesh>
         </group>
-
-        {/* Two Children Chasing around Sandlot Border */}
-        <group ref={chasingChild1Ref} position={[1.05, 0.18, 0]}>
-          <mesh position={[0, 0.14, 0]} castShadow>
-            <capsuleGeometry args={[0.046, 0.09, 4, 8]} />
-            <meshStandardMaterial color="#69A86D" />
-          </mesh>
-          <mesh position={[0, 0.26, 0]} castShadow>
-            <sphereGeometry args={[0.048, 10, 10]} />
-            <meshStandardMaterial color="#F0CCB0" />
-          </mesh>
-        </group>
-        <group ref={chasingChild2Ref} position={[0.7, 0.18, -0.8]}>
-          <mesh position={[0, 0.14, 0]} castShadow>
-            <capsuleGeometry args={[0.046, 0.09, 4, 8]} />
-            <meshStandardMaterial color="#E6B84C" />
-          </mesh>
-          <mesh position={[0, 0.26, 0]} castShadow>
-            <sphereGeometry args={[0.048, 10, 10]} />
-            <meshStandardMaterial color="#DFAC88" />
-          </mesh>
-        </group>
-
-        <mesh position={[0, 0.09, 0]} receiveShadow>
-          <cylinderGeometry args={[1.3, 1.42, 0.16, 32]} />
-          <meshStandardMaterial color="#C8B189" roughness={0.9} />
-        </mesh>
         {/* Neighborhood Lawn Quadrants */}
         {[
           [-5.6, -5.6],
@@ -858,7 +873,7 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
         ].map(([gx, gz], idx) => (
           <mesh
             key={`lawn-c-${idx}`}
-            position={[gx, 0.015, gz]}
+            position={[gx, 0.024, gz]}
             receiveShadow
             material={pbrGrassMat ?? undefined}
             onClick={(e) => {
@@ -872,6 +887,8 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
           </mesh>
         ))}
       </group>
+        );
+      })()}
 
       {/* Garden of Bonds: central blossom arbor & warm garden quadrants */}
       <group position={[bondsFp.centerX, 0.285, bondsFp.centerZ]}>
@@ -883,7 +900,7 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
         ].map(([gx, gz], idx) => (
           <mesh
             key={`lawn-b-${idx}`}
-            position={[gx, 0.015, gz]}
+            position={[gx, 0.028, gz]}
             receiveShadow
             material={pbrGrassMat ?? undefined}
             onClick={(e) => {
@@ -909,27 +926,50 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
             )}
           </mesh>
         ))}
-        <mesh position={[0, 0.12, 0]}>
-          <cylinderGeometry args={[1.35, 1.45, 0.18, 10]} />
-          <meshStandardMaterial color="#4D5B66" />
-        </mesh>
-        <mesh position={[0, 0.95, 0]} rotation={[0, Math.PI / 4, 0]}>
-          <torusGeometry args={[0.92, 0.09, 8, 20, Math.PI]} />
-          <meshStandardMaterial color="#E89D8B" emissive="#E89D8B" emissiveIntensity={0.45} />
-        </mesh>
+        {(() => {
+          const atf = resolveSceneItemTransform(sceneTransforms, 'bonds-arbor', bondsFp.centerX, bondsFp.centerZ, 0, 1);
+          return (
+            <group
+              position={[atf.x - bondsFp.centerX, 0, atf.z - bondsFp.centerZ]}
+              rotation={[0, atf.rotation, 0]}
+              scale={atf.scale}
+            >
+              <mesh position={[0, 0.12, 0]}>
+                <cylinderGeometry args={[1.35, 1.45, 0.18, 10]} />
+                <meshStandardMaterial color="#4D5B66" />
+              </mesh>
+              <mesh position={[0, 0.95, 0]} rotation={[0, Math.PI / 4, 0]}>
+                <torusGeometry args={[0.92, 0.09, 8, 20, Math.PI]} />
+                <meshStandardMaterial color="#E89D8B" emissive="#E89D8B" emissiveIntensity={0.45} />
+              </mesh>
+            </group>
+          );
+        })()}
       </group>
 
       {/* Learning Quarter: heritage stone clock obelisk */}
-      <group position={[learningFp.centerX, 0.3, learningFp.centerZ]}>
-        <mesh position={[0, 0.95, 0]}>
-          <cylinderGeometry args={[0.28, 0.48, 1.85, 6]} />
-          <meshStandardMaterial color="#B9B0A0" />
-        </mesh>
-        <mesh position={[0, 1.98, 0]}>
-          <sphereGeometry args={[0.2, 10, 10]} />
-          <meshStandardMaterial color="#D6B574" emissive="#D6B574" emissiveIntensity={1.6} />
-        </mesh>
-      </group>
+      {(() => {
+        const otf = resolveSceneItemTransform(
+          sceneTransforms,
+          'learning-obelisk',
+          learningFp.centerX,
+          learningFp.centerZ,
+          0,
+          1
+        );
+        return (
+          <group position={[otf.x, 0.3, otf.z]} rotation={[0, otf.rotation, 0]} scale={otf.scale}>
+            <mesh position={[0, 0.95, 0]}>
+              <cylinderGeometry args={[0.28, 0.48, 1.85, 6]} />
+              <meshStandardMaterial color="#B9B0A0" />
+            </mesh>
+            <mesh position={[0, 1.98, 0]}>
+              <sphereGeometry args={[0.2, 10, 10]} />
+              <meshStandardMaterial color="#D6B574" emissive="#D6B574" emissiveIntensity={1.6} />
+            </mesh>
+          </group>
+        );
+      })()}
 
       {/* Forgotten Station: gentle rain & mist sheet alongside live running trains */}
       <group position={[stationFp.centerX, 0.3, stationFp.centerZ]}>
@@ -943,11 +983,14 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
           />
         </mesh>
       </group>
-      <LivingStationsAndTrains
-        reducedMotion={reducedMotion}
-        isLight={isLight}
-        onSelectMemory={onSelectMemory}
-      />
+      {ambientStage >= 1 && (
+        <LivingStationsAndTrains
+          reducedMotion={reducedMotion}
+          isLight={isLight}
+          sceneTransforms={sceneTransforms}
+          onSelectMemory={onSelectMemory}
+        />
+      )}
       <points ref={stationRainRef}>
         <bufferGeometry>
           <bufferAttribute attach="attributes-position" args={[stationRainPositions, 3]} />
@@ -955,8 +998,11 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
         <pointsMaterial color="#9BB4C4" size={0.11} transparent opacity={0.45} />
       </points>
 
-      {/* Dream District: elevated limestone ridge & observatory beacon arches (no floating blocks) */}
-      <group position={[dreamFp.centerX, 0.3, dreamFp.centerZ]}>
+      {/* Dream District: elevated limestone plinth crowned with classical stone urn sculpture */}
+      {(() => {
+        const dtf = resolveSceneItemTransform(sceneTransforms, 'dream-statue', dreamFp.centerX, dreamFp.centerZ, 0, 1);
+        return (
+      <group position={[dtf.x, 0.3, dtf.z]} rotation={[0, dtf.rotation, 0]} scale={dtf.scale}>
         <mesh position={[0, 0.38, 0]} receiveShadow>
           <cylinderGeometry args={[2.1, 2.5, 0.76, 8]} />
           <meshStandardMaterial
@@ -965,15 +1011,28 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
             roughness={0.85}
           />
         </mesh>
-        <mesh position={[0, 1.05, 0]}>
-          <cylinderGeometry args={[0.35, 0.48, 0.65, 8]} />
-          <meshStandardMaterial color="#DCD4C6" />
-        </mesh>
-        <mesh position={[0, 1.56, 0]}>
-          <octahedronGeometry args={[0.28, 0]} />
-          <meshStandardMaterial color="#C8BBE4" emissive="#A99CC7" emissiveIntensity={1.7} />
-        </mesh>
+        <group position={[0, 0.76, 0]} scale={0.94}>
+          <UploadedStatueModel
+            fallback={
+              <>
+                <mesh position={[0, 0.29, 0]}>
+                  <cylinderGeometry args={[0.35, 0.48, 0.65, 8]} />
+                  <meshStandardMaterial color="#DCD4C6" />
+                </mesh>
+                <mesh position={[0, 0.8, 0]}>
+                  <octahedronGeometry args={[0.28, 0]} />
+                  <meshStandardMaterial color="#C8BBE4" emissive="#A99CC7" emissiveIntensity={1.7} />
+                </mesh>
+              </>
+            }
+          />
+        </group>
+        {!isLight && (
+          <pointLight position={[0, 2.35, 1.4]} color="#FFE5B8" intensity={1.8} distance={7} decay={2} />
+        )}
       </group>
+        );
+      })()}
 
       {/* Quiet Gardens: terraced serene pool, mossy lawns & tiered harbor waterfall cascading to bay */}
       <group position={[quietFp.centerX, 0.285, quietFp.centerZ]}>
@@ -985,7 +1044,7 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
         ].map(([gx, gz], idx) => (
           <mesh
             key={`lawn-q-${idx}`}
-            position={[gx, 0.015, gz]}
+            position={[gx, 0.028, gz]}
             receiveShadow
             material={pbrGrassMat ?? undefined}
             onClick={(e) => {
@@ -998,220 +1057,128 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
             {!pbrGrassMat && <meshStandardMaterial color={isLight ? '#5C8A68' : '#4D6E56'} roughness={0.92} />}
           </mesh>
         ))}
-        <LivingWaterfallFountain
-          position={[0, 0.01, 0]}
-          scale={1.32}
-          reducedMotion={reducedMotion}
-          isLight={isLight}
-          memoryId="elem-fountain-quiet"
-          onSelectMemory={onSelectMemory}
-        />
+        {(() => {
+          const qtf = resolveSceneItemTransform(
+            sceneTransforms,
+            'quiet-fountain',
+            quietFp.centerX,
+            quietFp.centerZ,
+            0,
+            1.32
+          );
+          return (
+            <group rotation={[0, qtf.rotation, 0]}>
+              <LivingWaterfallFountain
+                position={[qtf.x - quietFp.centerX, 0.01, qtf.z - quietFp.centerZ]}
+                scale={qtf.scale}
+                reducedMotion={reducedMotion}
+                isLight={isLight}
+                memoryId="elem-fountain-quiet"
+                onSelectMemory={onSelectMemory}
+              />
+            </group>
+          );
+        })()}
       </group>
 
-      {/* User-Created Waterfront Expansion Plots */}
+      {/* User-Created Waterfront Expansion Plots using exact edited plot textures, lawns, trees & lamps */}
       {customPlots.map((cp) => (
-        <group
+        <TexturedPlotIslandMesh
           key={cp.id}
-          position={[cp.centerX, 0, cp.centerZ]}
-          onClick={(e) => {
-            e.stopPropagation();
-            if (e.delta > 6) return;
-            onSelectCustomPlot?.(cp.id);
+          plot={cp}
+          isLight={isLight}
+          isSelected={selectedPlotId === cp.id}
+          customizeMode={customizeMode}
+          showDefaultGreenery
+          greeneryDensity="full"
+          elementLights={elementLights}
+          materials={{
+            masonryMat: pbrMasonryMat,
+            cobbleMat: pbrCobbleMat,
+            grassMat: pbrGrassMat,
+            woodBridgeMat: pbrWoodBridgeMat,
+            masonryFallbackMap: textures?.masonryMap ?? null,
+            cobbleFallbackMap: textures?.cobbleMap ?? null,
           }}
-        >
-          <mesh position={[0, -0.06, 0]} receiveShadow>
-            <cylinderGeometry args={[cp.radius + 0.55, cp.radius + 0.95, 0.34, 24]} />
-            <meshStandardMaterial
-              map={textures?.masonryMap ?? null}
-              color={isLight ? '#7E8D9B' : '#5B6975'}
-              roughness={0.88}
-            />
-          </mesh>
-          <mesh position={[0, 0.14, 0]} receiveShadow>
-            <cylinderGeometry args={[cp.radius, cp.radius + 0.25, 0.22, 24]} />
-            <meshStandardMaterial
-              map={textures?.cobbleMap ?? null}
-              color={isLight ? '#CBD4DC' : '#8594A2'}
-              roughness={0.84}
-            />
-          </mesh>
-          <mesh position={[0, 0.29, 0]} rotation={[-Math.PI / 2, 0, 0]} renderOrder={2}>
-            <ringGeometry args={[cp.radius - 0.16, cp.radius - 0.02, 48]} />
-            <meshBasicMaterial color={cp.accentColor} transparent opacity={0.68} depthWrite={false} />
-          </mesh>
-          <mesh position={[0, 0.27, 0]} receiveShadow>
-            <boxGeometry args={[cp.radius * 1.65, 0.02, 1.9]} />
-            <meshStandardMaterial map={textures?.cobbleMap ?? null} color={isLight ? '#D4DCE3' : '#A4B2BE'} />
-          </mesh>
-          <mesh position={[0, 0.275, 0]} receiveShadow>
-            <boxGeometry args={[1.9, 0.02, cp.radius * 1.65]} />
-            <meshStandardMaterial map={textures?.cobbleMap ?? null} color={isLight ? '#D4DCE3' : '#A4B2BE'} />
-          </mesh>
-          {[
-            [-2.4, -2.4],
-            [2.4, -2.4],
-            [-2.4, 2.4],
-            [2.4, 2.4],
-          ].map(([lx, lz], idx) => (
-            <mesh key={idx} position={[lx, 0.275, lz]} receiveShadow>
-              <boxGeometry args={[2.1, 0.02, 2.1]} />
-              <meshStandardMaterial color={isLight ? '#5E8A67' : '#4D6D55'} roughness={0.92} />
-            </mesh>
-          ))}
-          <pointLight
-            position={[0, 2.8, 0]}
-            color={cp.lightColor}
-            intensity={isLight ? 1.1 : 2.5}
-            distance={14}
-            decay={2}
-          />
-        </group>
+          onPointerDownPlot={(e) => {
+            if (!customizeMode || !onStartDragPlot) return;
+            e.stopPropagation();
+            onStartDragPlot(cp.id, cp.name);
+          }}
+          onClickPlot={() => {
+            if (customizeMode && onStartDragPlot) {
+              onStartDragPlot(cp.id, cp.name);
+            } else {
+              onSelectCustomPlot?.(cp.id);
+            }
+          }}
+        />
       ))}
 
-      {/* Connected Arched Stone & Lantern-Timber Bridges Linking All Plots */}
-      {allBridges.map((b) => {
-        const dx = b.to[0] - b.from[0];
-        const dz = b.to[1] - b.from[1];
-        const len = Math.max(0.5, Math.hypot(dx, dz));
-        const angle = Math.atan2(dx, dz);
-        const mx = (b.from[0] + b.to[0]) / 2;
-        const mz = (b.from[1] + b.to[1]) / 2;
-        const segCount = Math.max(7, Math.min(14, Math.round(len * 1.4)));
-        const isWood = b.style === 'lantern-wood';
-        const deckColor = isWood
-          ? isLight
-            ? '#9E7554'
-            : '#6F523C'
-          : isLight
-            ? '#CAD3DC'
-            : '#98A6B4';
-        const railColor = isWood
-          ? isLight
-            ? '#7B573D'
-            : '#553B29'
-          : isLight
-            ? '#DCE3EA'
-            : '#B2BCC6';
-
-        return (
-          <group
-            key={b.id}
-            onClick={(e) => {
-              e.stopPropagation();
-            }}
-          >
-            {Array.from({ length: segCount }).map((_, si) => {
-              const f0 = si / segCount;
-              const f1 = (si + 1) / segCount;
-              const fMid = (f0 + f1) / 2;
-              const px = b.from[0] + dx * fMid;
-              const pz = b.from[1] + dz * fMid;
-              const py = computeBridgeDeckY(b.from, b.to, fMid) - 0.06;
-              const y0 = computeBridgeDeckY(b.from, b.to, f0);
-              const y1 = computeBridgeDeckY(b.from, b.to, f1);
-              const segLen = len / segCount + 0.14;
-              const pitch = Math.atan2(y1 - y0, len / segCount);
-
-              return (
-                <group key={si} position={[px, py, pz]} rotation={[0, angle, 0]}>
-                  <mesh
-                    rotation={[-pitch, 0, 0]}
-                    receiveShadow
-                    castShadow
-                    material={(isWood ? pbrWoodBridgeMat : pbrCobbleMat) ?? undefined}
-                  >
-                    <boxGeometry args={[1.65, 0.13, segLen]} />
-                    {!(isWood ? pbrWoodBridgeMat : pbrCobbleMat) && (
-                      <meshStandardMaterial
-                        map={isWood ? null : textures?.cobbleMap ?? null}
-                        color={deckColor}
-                        roughness={isWood ? 0.86 : 0.78}
-                      />
-                    )}
-                  </mesh>
-                  <mesh position={[-0.76, 0.14, 0]} rotation={[-pitch, 0, 0]}>
-                    <boxGeometry args={[0.13, 0.16, segLen]} />
-                    <meshStandardMaterial color={railColor} roughness={0.8} />
-                  </mesh>
-                  <mesh position={[0.76, 0.14, 0]} rotation={[-pitch, 0, 0]}>
-                    <boxGeometry args={[0.13, 0.16, segLen]} />
-                    <meshStandardMaterial color={railColor} roughness={0.8} />
-                  </mesh>
-                </group>
-              );
-            })}
-
-            {/* Arched masonry support piers at both bridgeheads & golden lantern globes */}
-            {[b.from, b.to].map(([px, pz], endIdx) => (
-              <group key={endIdx} position={[px, 0.25, pz]} rotation={[0, angle, 0]}>
-                <mesh position={[-0.76, 0.16, 0]}>
-                  <cylinderGeometry args={[0.075, 0.095, 0.34, 10]} />
-                  <meshStandardMaterial color={railColor} roughness={0.75} />
-                </mesh>
-                <mesh position={[0.76, 0.16, 0]}>
-                  <cylinderGeometry args={[0.075, 0.095, 0.34, 10]} />
-                  <meshStandardMaterial color={railColor} roughness={0.75} />
-                </mesh>
-                <mesh position={[-0.76, 0.38, 0]}>
-                  <sphereGeometry args={[0.095, 10, 10]} />
-                  <meshStandardMaterial
-                    color="#FFE6A8"
-                    emissive="#D6B574"
-                    emissiveIntensity={isLight ? 0.45 : 1.75}
-                  />
-                </mesh>
-                <mesh position={[0.76, 0.38, 0]}>
-                  <sphereGeometry args={[0.095, 10, 10]} />
-                  <meshStandardMaterial
-                    color="#FFE6A8"
-                    emissive="#D6B574"
-                    emissiveIntensity={isLight ? 0.45 : 1.75}
-                  />
-                </mesh>
-              </group>
-            ))}
-
-            {/* Central keystone crest glow */}
-            <mesh position={[mx, computeBridgeDeckY(b.from, b.to, 0.5) - 0.16, mz]}>
-              <boxGeometry args={[1.45, 0.1, 0.35]} />
-              <meshStandardMaterial color={isLight ? '#8A98A5' : '#4E5B68'} roughness={0.85} />
-            </mesh>
-          </group>
-        );
-      })}
+      {/* Connected Arched Stone & Lantern-Timber Bridges using edited PBR masonry & cobble textures */}
+      {allBridges.map((b) => (
+        <TexturedBridgeMesh
+          key={b.id}
+          bridge={b}
+          isLight={isLight}
+          includeLamps={false}
+          materials={{
+            masonryMat: pbrMasonryMat,
+            cobbleMat: pbrCobbleMat,
+            grassMat: pbrGrassMat,
+            woodBridgeMat: pbrWoodBridgeMat,
+            masonryFallbackMap: textures?.masonryMap ?? null,
+            cobbleFallbackMap: textures?.cobbleMap ?? null,
+          }}
+        />
+      ))}
 
       {/* Pictures #8, #9, #10 Wind-swaying Trees & Blowing Leaves */}
-      <LivingTreesAndWind
-        trees={trees}
-        reducedMotion={reducedMotion}
-        calmMode={calmMode}
-        onSelectMemory={onSelectMemory}
-      />
+      {ambientStage >= 1 && (
+        <>
+          <LivingTreesAndWind
+            trees={trees}
+            reducedMotion={reducedMotion}
+            calmMode={calmMode}
+            onSelectMemory={onSelectMemory}
+          />
 
-      {/* Picture #4 Clickable Victorian Street Lanterns (click for memory or toggle ON/OFF) */}
-      <InteractiveStreetLanterns
-        lanterns={lanterns}
-        elementLights={elementLights}
-        themeMode={themeMode}
-        lightSwitchMode={lightSwitchMode}
-        onToggleLight={onToggleLight}
-        onSelectMemory={onSelectMemory}
-      />
+          {/* Picture #4 Clickable Victorian Street Lanterns (click for memory or toggle ON/OFF) */}
+          <InteractiveStreetLanterns
+            lanterns={lanterns}
+            elementLights={elementLights}
+            themeMode={themeMode}
+            lightSwitchMode={lightSwitchMode}
+            onToggleLight={onToggleLight}
+            onSelectMemory={onSelectMemory}
+          />
+        </>
+      )}
 
-      {/* Living Walking Citizens strolling avenues, visiting houses, meeting & talking */}
-      <WalkingCitizens
-        buildings={buildings}
-        customBridges={customBridges}
-        reducedMotion={reducedMotion}
-        onSelectMemory={onSelectMemory}
-      />
+      {/* Staggered living actors & animated building doorway portals */}
+      {ambientStage >= 2 && (
+        <>
+          <BuildingDoorPortals
+            buildings={buildings}
+            customBridges={customBridges}
+            reducedMotion={reducedMotion}
+          />
 
-      {/* Animated Bicycle Riders Pedaling Across Bridges & Avenues */}
-      <BicycleRiders
-        customBridges={customBridges}
-        reducedMotion={reducedMotion}
-        onSelectMemory={onSelectMemory}
-      />
+          <WalkingCitizens
+            buildings={buildings}
+            customBridges={customBridges}
+            reducedMotion={reducedMotion}
+            onSelectMemory={onSelectMemory}
+          />
+
+          <BicycleRiders
+            buildings={buildings}
+            customBridges={customBridges}
+            reducedMotion={reducedMotion}
+            onSelectMemory={onSelectMemory}
+          />
+        </>
+      )}
     </group>
   );
 };

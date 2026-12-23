@@ -190,6 +190,15 @@ export const BuildMemoryWizard: React.FC = () => {
     return () => window.clearTimeout(t);
   }, [step, createWizardOpen]);
 
+  const canProceedRef = useRef<() => boolean>(() => true);
+  canProceedRef.current = () => {
+    if (step === 1) return draft.title.trim().length >= 2 && draft.title.trim().length <= 80;
+    if (step === 2) return draft.story.trim().length >= 10;
+    if (step === 3) return draft.eventYear >= 1950 && draft.eventYear <= currentYear;
+    if (step === 7) return confirmedRights;
+    return true;
+  };
+
   // Keyboard navigation (Escape saves & closes; Enter advances on non-textarea steps)
   useEffect(() => {
     if (!createWizardOpen) return undefined;
@@ -209,14 +218,14 @@ export const BuildMemoryWizard: React.FC = () => {
         !(document.activeElement as HTMLElement | null)?.closest?.('[data-aria-coach]')
       ) {
         e.preventDefault();
-        if (canProceed()) {
+        if (canProceedRef.current()) {
           setDraft((prev) => ({ ...prev, stepIndex: Math.min(TOTAL_STEPS - 1, prev.stepIndex + 1) }));
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  });
+  }, [createWizardOpen, step, closeCreateWizard]);
 
   const selectedCategoryMeta = useMemo(
     () => CATEGORY_META.find((c) => c.id === draft.category) ?? CATEGORY_META[0],
@@ -1051,7 +1060,9 @@ export const BuildMemoryWizard: React.FC = () => {
 
                   <div className="rounded-2xl border border-gold/30 bg-midnight/75 p-5 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-ui-label text-gold">
-                      <span>{DISTRICT_BY_ID[draft.districtId]?.name}</span>
+                      <span>
+                        {DISTRICT_BY_ID[draft.kind === 'unfinished' ? 'dream-district' : draft.districtId]?.name}
+                      </span>
                       <span>
                         {selectedBuildingMeta.label} · {draft.eventYear}
                       </span>
@@ -1102,7 +1113,8 @@ export const BuildMemoryWizard: React.FC = () => {
                       </div>
                       <p className="inline-flex items-center gap-1.5 text-xs text-gold">
                         <Upload className="h-3.5 w-3.5" />
-                        Placing foundation stones in {DISTRICT_BY_ID[draft.districtId]?.name}…
+                        Placing foundation stones in{' '}
+                        {DISTRICT_BY_ID[draft.kind === 'unfinished' ? 'dream-district' : draft.districtId]?.name}…
                       </p>
                     </div>
                   )}

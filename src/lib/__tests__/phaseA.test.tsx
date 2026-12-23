@@ -65,7 +65,7 @@ describe('Phase A — Asset manifest, quality tier, and RealModel fallback', () 
 
     expect(getBuildingAssetId('house')).toBe('house');
     expect(getBuildingAssetId('college')).toBe('school');
-    expect(getBuildingAssetId('shaheed_monument')).toBe('monument');
+    expect(getBuildingAssetId('shaheed_monument')).toBe('shaheed-minar');
     expect(getBuildingAssetId('unknown-kind')).toBeNull();
     expect(getModelFootprintRadius('house', 0.5)).toBe(0.95);
     expect(ASSET_BUDGETS.maxInitialDownloadBytes).toBe(25 * 1024 * 1024);

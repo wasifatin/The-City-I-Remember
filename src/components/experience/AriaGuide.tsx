@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, Send, Volume2, VolumeX, X } from 'lucide-react';
 import { useCity } from '@/context/CityContext';
 import { futureFx, useFutureFx } from '@/lib/futureFx';
+import { useWalkMode } from '@/lib/walkMode';
 import {
   ARIA_BLANK_CITY_FAQ,
   ARIA_DEMO_FAQ,
@@ -90,6 +91,7 @@ export const AriaGuide: React.FC = () => {
     openCreateWizard,
     flyToDistrict,
     listViewOpen,
+    customizerOpen,
     user,
     buildings,
     isLoadingCity,
@@ -98,8 +100,10 @@ export const AriaGuide: React.FC = () => {
     setPlotsModalOpen,
     setCustomizerOpen,
     justBuiltMemoryId,
+    timeTravelLayerOn,
   } = useCity();
   const { guide } = useFutureFx();
+  const { active: walkActive } = useWalkMode();
   const [stepIndex, setStepIndex] = useState(0);
   const [voice, setVoice] = useState(false);
   const [typed, setTyped] = useState('');
@@ -272,7 +276,9 @@ export const AriaGuide: React.FC = () => {
     return () => window.removeEventListener('keydown', onKey);
   }, [guide, close]);
 
-  if (route !== '/' || listViewOpen || createWizardOpen || !guide) return null;
+  if (route !== '/' || listViewOpen || createWizardOpen || customizerOpen || walkActive || !guide) {
+    return null;
+  }
 
   const last = stepIndex >= steps.length - 1;
   const speaking = typed.length < fullText.length;
@@ -281,7 +287,9 @@ export const AriaGuide: React.FC = () => {
     <section
       role="dialog"
       aria-label="Aria, your city guide"
-      className="aria-card fixed inset-x-3 bottom-3 z-30 md:inset-x-auto md:bottom-5 md:left-[17rem] md:w-[390px]"
+      className={`aria-card diary-scroll fixed inset-x-3 z-30 max-h-[46dvh] overflow-y-auto md:inset-x-auto md:left-[16.5rem] md:max-h-[calc(100dvh-140px)] md:w-[390px] ${
+        timeTravelLayerOn ? 'bottom-36 md:bottom-[14.25rem]' : 'bottom-[4.25rem] md:bottom-5'
+      }`}
     >
       <div className="flex items-start gap-3">
         <GuideAvatar speaking={speaking} size={60} />

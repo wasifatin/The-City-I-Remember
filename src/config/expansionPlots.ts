@@ -13,38 +13,28 @@ export interface CustomPlot {
   createdAt: string;
 }
 
-export type WorldElementKind =
-  | 'tree-spruce'
-  | 'tree-oak'
-  | 'tree-maple'
-  | 'tree-blossom'
-  | 'palm'
-  | 'lantern'
-  | 'fountain'
-  | 'boat'
-  | 'mosque'
-  | 'shaheed_monument'
-  | 'torii'
-  | 'bazaar'
-  | 'plaza-store'
-  | 'college'
-  | 'playground'
-  | 'clock-tower'
-  | 'observatory-spire'
-  | 'cat'
-  | 'dog'
-  | 'pigeon'
-  | 'cow'
-  | 'goat';
-
-export type WorldElementGroup = 'nature' | 'lights' | 'places' | 'companions';
-
-export interface WorldElementCatalogItem {
-  kind: WorldElementKind;
-  label: string;
-  group: WorldElementGroup;
-  description: string;
-}
+import type {
+  SceneItemTransform,
+  WorldElementCatalogItem,
+  WorldElementGroup,
+  WorldElementKind,
+} from './worldElementsRegistry';
+export type {
+  SceneItemTransform,
+  WorldElementCatalogItem,
+  WorldElementGroup,
+  WorldElementKind,
+};
+export {
+  filterWorldElementCatalog,
+  getWorldElementCatalogItem,
+  getWorldElementCollider,
+  resolveSceneItemTransform,
+  WORLD_ELEMENT_CATALOG,
+  WORLD_STORAGE_CLOUD_TABLE,
+  WORLD_STORAGE_LOCAL_PREFIX,
+  getWorldStorageLocationInfo,
+} from './worldElementsRegistry';
 
 export interface PlacedWorldElement {
   id: string;
@@ -62,6 +52,7 @@ export interface UserWorldLayoutData {
   customBridges: PlotBridgeSpec[];
   worldElements: PlacedWorldElement[];
   buildingPositions: Record<string, { x: number; z: number }>;
+  sceneTransforms?: Record<string, SceneItemTransform>;
 }
 
 export const DEFAULT_PERSONAL_STARTER_PLOT: CustomPlot = {
@@ -75,31 +66,6 @@ export const DEFAULT_PERSONAL_STARTER_PLOT: CustomPlot = {
   subtitle: 'Your blank starting canvas — add plots, bridges, memories & elements anywhere',
   createdAt: '2026-01-01T00:00:00.000Z',
 };
-
-export const WORLD_ELEMENT_CATALOG: WorldElementCatalogItem[] = [
-  { kind: 'tree-spruce', label: 'Emerald Spruce', group: 'nature', description: 'Tall layered evergreen pine' },
-  { kind: 'tree-oak', label: 'Golden Oak', group: 'nature', description: 'Warm amber autumn canopy' },
-  { kind: 'tree-maple', label: 'Scarlet Maple', group: 'nature', description: 'Crimson leafed park tree' },
-  { kind: 'tree-blossom', label: 'Cherry Blossom', group: 'nature', description: 'Soft pink flowering tree' },
-  { kind: 'palm', label: 'Harbor Palm', group: 'nature', description: 'Slender coastal palm tree' },
-  { kind: 'lantern', label: 'Street Lantern', group: 'lights', description: 'Interactive warm iron lamp' },
-  { kind: 'fountain', label: 'Waterfall Fountain', group: 'lights', description: 'Tiered marble cascading fountain' },
-  { kind: 'boat', label: 'Sampan Boat', group: 'lights', description: 'Lantern boat moored beside a shore' },
-  { kind: 'mosque', label: 'Neighborhood Mosque', group: 'places', description: 'White dome & tranquil courtyard' },
-  { kind: 'shaheed_monument', label: 'Memorial Pillars', group: 'places', description: 'Cultural Shaheed Minar tribute' },
-  { kind: 'torii', label: 'Crimson Torii', group: 'places', description: 'Traditional waterfront archway' },
-  { kind: 'bazaar', label: 'Tea & Book Stall', group: 'places', description: 'Evening striped awning corner stall' },
-  { kind: 'plaza-store', label: 'Corner Cafe Booth', group: 'places', description: 'Cozy warmly lit kiosk' },
-  { kind: 'college', label: 'Heritage Hall', group: 'places', description: 'Brick academic courtyard hall' },
-  { kind: 'playground', label: 'Park Swings', group: 'places', description: 'Playful neighborhood swing set' },
-  { kind: 'clock-tower', label: 'Clock Obelisk', group: 'places', description: 'Limestone clocktower monument' },
-  { kind: 'observatory-spire', label: 'Dream Beacon', group: 'places', description: 'Glowing crystal summit spire' },
-  { kind: 'cat', label: 'Cat', group: 'companions', description: 'Gentle wandering tabby companion' },
-  { kind: 'dog', label: 'Dog', group: 'companions', description: 'Faithful neighborhood hound' },
-  { kind: 'pigeon', label: 'Pigeon', group: 'companions', description: 'Harbor dove perched on cobbles' },
-  { kind: 'cow', label: 'Cow', group: 'companions', description: 'Calm countryside cow' },
-  { kind: 'goat', label: 'Goat', group: 'companions', description: 'Curly-horned garden goat' },
-];
 
 export type BridgeStyle = 'stone' | 'lantern-wood';
 

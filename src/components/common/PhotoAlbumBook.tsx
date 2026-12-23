@@ -29,6 +29,15 @@ export const PhotoAlbumBook: React.FC<PhotoAlbumBookProps> = ({
   const [turnDir, setTurnDir] = useState<'next' | 'prev' | null>(null);
   const [hoverSide, setHoverSide] = useState<'left' | 'right' | null>(null);
   const inputRef = React.useRef<HTMLInputElement>(null);
+  const turnTimerRef = React.useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (turnTimerRef.current !== null) {
+        window.clearTimeout(turnTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (pageIdx >= media.length) {
@@ -41,11 +50,19 @@ export const PhotoAlbumBook: React.FC<PhotoAlbumBookProps> = ({
   const nextPreview = total > 1 ? media[(pageIdx + 1) % total] : null;
   const prevPreview = total > 1 ? media[(pageIdx - 1 + total) % total] : null;
 
+  const scheduleClearTurn = (ms: number) => {
+    if (turnTimerRef.current !== null) window.clearTimeout(turnTimerRef.current);
+    turnTimerRef.current = window.setTimeout(() => {
+      setTurnDir(null);
+      turnTimerRef.current = null;
+    }, ms);
+  };
+
   const flipPage = (dir: 'next' | 'prev') => {
     if (total <= 1) return;
     setTurnDir(dir);
     setPageIdx((curr) => (dir === 'next' ? (curr + 1) % total : (curr - 1 + total) % total));
-    window.setTimeout(() => setTurnDir(null), 540);
+    scheduleClearTurn(540);
   };
 
   return (
@@ -223,7 +240,7 @@ export const PhotoAlbumBook: React.FC<PhotoAlbumBookProps> = ({
                         onClick={() => {
                           setTurnDir(idx > pageIdx ? 'next' : 'prev');
                           setPageIdx(idx);
-                          window.setTimeout(() => setTurnDir(null), 500);
+                          scheduleClearTurn(500);
                         }}
                         aria-label={`Open album page ${idx + 1}`}
                         className={`h-1.5 rounded-full transition-all ${

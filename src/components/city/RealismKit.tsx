@@ -4,25 +4,26 @@ import * as THREE from 'three';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { getAssetEntry } from '@/config/assetManifest';
+import {
+  environmentStore,
+  getEnvironmentPreset,
+  type EnvironmentPresetId,
+} from '@/config/environmentPresets';
 import type { WeatherCategory } from '@/config/weatherConfig';
 import { useQualityTier } from '@/lib/qualityTier';
 
 export type HdriMood = 'day' | 'dusk' | 'night';
 
+const MAX_CACHED_PMREM = 2;
+
 const warnedHdri = new Set<string>();
 const hdriProbeCache = new Map<string, boolean>();
 const hdriProbeInFlight = new Map<string, Promise<boolean>>();
 
-const HDRI_TARGET_INTENSITY: Record<HdriMood, number> = {
-  day: 0.62,
-  dusk: 0.5,
-  night: 0.32,
-};
-
 const HDRI_SUN_DIRECTION: Record<HdriMood, [number, number, number]> = {
   day: [34, 48, 28],
   dusk: [42, 16, 22],
-  night: [32, 42, 26],
+  night: [30, 40, 24],
 };
 
 function warnHdriOnce(key: string, message: string) {
@@ -60,6 +61,7 @@ export async function probeHdriUrl(url: string, moodKey: string): Promise<boolea
       const res = await fetch(url, {
         method: 'GET',
         headers: { Range: 'bytes=0-15' },
+        cache: 'no-store',
       });
       if (!res.ok) {
         hdriProbeCache.set(url, false);
@@ -101,138 +103,287 @@ export function resetHdriCaches() {
 
 export interface ProceduralEnvironmentProps {
   isLight: boolean;
+  presetId?: EnvironmentPresetId;
   weatherId?: WeatherCategory;
   timeTravelActive?: boolean;
   timeTravelMidYear?: number;
   isMobile?: boolean;
   reducedMotion?: boolean;
+  enabled?: boolean;
+}
+
+interface ActiveEnvState {
+  cacheKey: string;
+  url: string;
+  label: string;
+  rotationY: number;
+  tex: THREE.Texture;
 }
 
 /**
- * Image-based lighting with automatic Poly Haven HDRI upgrade in "realistic"
- * tier (day/dusk/night, 1k on mobile / 2k on desktop) and smooth cross-fade.
- * Falls back cleanly to Three.js RoomEnvironment when tier is "standard" or
- * HDRI files are not present in public/assets/hdri/.
+ * Location-aware HDRI environment lighting with:
+ * - Lazy loading of only the active HDR environment
+ * - LRU PMREM cache (at most 2 targets in GPU memory at once)
+ * - Correct orientation (scene.environmentRotation.y) & smooth intensity cross-fade
+ * - Graceful RoomEnvironment fallback when offline, missing, or invalid
  */
 export const ProceduralEnvironment: React.FC<ProceduralEnvironmentProps> = ({
   isLight,
+  presetId = 'city-default',
   weatherId,
   timeTravelActive,
   timeTravelMidYear,
   isMobile = false,
   reducedMotion = false,
+  enabled = true,
 }) => {
   const { gl, scene } = useThree();
   const { tier } = useQualityTier();
+  const preset = useMemo(() => getEnvironmentPreset(presetId), [presetId]);
   const mood = useMemo(
     () => resolveHdriMood({ isLight, weatherId, timeTravelActive, timeTravelMidYear }),
     [isLight, weatherId, timeTravelActive, timeTravelMidYear]
   );
 
-  const [hdriTexture, setHdriTexture] = useState<{ mood: HdriMood; tex: THREE.Texture } | null>(null);
-  const pendingSwapRef = useRef<{ mood: HdriMood; tex: THREE.Texture } | null>(null);
-  const targetIntensityRef = useRef<number>(isLight ? 0.5 : 0.3);
-  const fadeStateRef = useRef<'steady' | 'fade-out' | 'fade-in'>('steady');
-  const activeTargetRef = useRef<THREE.WebGLRenderTarget | null>(null);
-  const pendingTargetRef = useRef<THREE.WebGLRenderTarget | null>(null);
-  const activeMoodRef = useRef<HdriMood | null>(null);
+  // Target HDRI asset URL & friendly label
+  const targetSpec = useMemo(() => {
+    const useMobile = isMobile && (presetId === 'city-default' || tier === 'standard');
+    if (preset.hdriAssetId) {
+      const entry = getAssetEntry(preset.hdriAssetId);
+      const url = useMobile && entry.lod?.mobile ? entry.lod.mobile : entry.path;
+      return {
+        key: `${presetId}:${url}`,
+        url,
+        label: preset.name,
+        rotationY: preset.rotationY,
+      };
+    }
+    const entry = getAssetEntry(`hdri-${mood}`);
+    // PMREMGenerator always downsamples to a 256x256 cube-UV map; the 1k ambient HDR
+    // yields identical IBL lighting while cutting bandwidth and JS decode time by ~4x.
+    const url = entry.lod?.mobile ?? entry.path;
+    return {
+      key: `city-default-${mood}:${url}`,
+      url,
+      label: `Harbor ${mood === 'day' ? 'Day' : mood === 'dusk' ? 'Dusk' : 'Night'}`,
+      rotationY: preset.rotationY,
+    };
+  }, [preset, presetId, mood, isMobile, tier]);
 
-  // Fallback RoomEnvironment when real HDRI file is absent or not yet loaded
-  const roomFallbackNeeded = hdriTexture === null;
+  const targetIntensity = useMemo(() => {
+    const lighting = isLight ? preset.day : preset.night;
+    if (tier === 'standard' && presetId === 'city-default') {
+      return isLight ? 0.56 : 0.34;
+    }
+    return lighting.envIntensity;
+  }, [preset, presetId, isLight, tier]);
+
+  const [activeEnv, setActiveEnv] = useState<ActiveEnvState | null>(null);
+
+  // LRU cache mapping URL -> PMREM render target (max 2 live GPU targets)
+  const pmremCacheRef = useRef<Map<string, THREE.WebGLRenderTarget>>(new Map());
+  const pendingSwapRef = useRef<ActiveEnvState | null>(null);
+  const fadeStateRef = useRef<'steady' | 'fade-out' | 'fade-in'>('steady');
+  const activeKeyRef = useRef<string | null>(null);
+  const targetRotationRef = useRef<number>(preset.rotationY);
+  const targetIntensityRef = useRef<number>(targetIntensity);
+
+  targetRotationRef.current = preset.rotationY;
+  targetIntensityRef.current = targetIntensity;
+
+  // Fallback RoomEnvironment while HDRI is absent or loading initially
+  const roomFallbackNeeded = activeEnv === null;
   useEffect(() => {
     if (!roomFallbackNeeded) return;
     const pmrem = new THREE.PMREMGenerator(gl);
     const room = new RoomEnvironment();
     const target = pmrem.fromScene(room, 0.04);
     scene.environment = target.texture;
-    scene.environmentIntensity = isLight ? 0.5 : 0.3;
+    scene.environmentIntensity = isLight ? 0.52 : 0.32;
     room.dispose();
     return () => {
-      scene.environment = null;
+      if (scene.environment === target.texture) {
+        scene.environment = null;
+      }
       target.dispose();
       pmrem.dispose();
     };
   }, [gl, scene, isLight, roomFallbackNeeded]);
 
-  // Load Poly Haven HDRI: 2k on desktop Realistic tier, 1k on mobile or Standard tier
+  // Apply loaded HDRI PMREM texture & orientation cleanly
   useEffect(() => {
+    if (!activeEnv) return;
+    scene.environment = activeEnv.tex;
+    if ('environmentRotation' in scene && scene.environmentRotation instanceof THREE.Euler) {
+      scene.environmentRotation.y = activeEnv.rotationY;
+    }
+    return () => {
+      if (scene.environment === activeEnv.tex) {
+        scene.environment = null;
+      }
+    };
+  }, [scene, activeEnv]);
+
+  // Dispose LRU cache on unmount
+  useEffect(() => {
+    const cache = pmremCacheRef.current;
+    return () => {
+      cache.forEach((rt) => rt.dispose());
+      cache.clear();
+    };
+  }, []);
+
+  // Lazy-load the active HDRI environment on demand (skip while hidden behind non-3D routes)
+  useEffect(() => {
+    if (!enabled) return;
+    if (activeKeyRef.current === targetSpec.key) {
+      environmentStore.setLoaded(targetSpec.label, null);
+      return;
+    }
+
     let cancelled = false;
-    const entry = getAssetEntry(`hdri-${mood}`);
-    const use1k = isMobile || tier === 'standard';
-    const url = use1k && entry.lod?.mobile ? entry.lod.mobile : entry.path;
+    const abortController = new AbortController();
+    const cache = pmremCacheRef.current;
+
+    const applyEnvTarget = (envTarget: THREE.WebGLRenderTarget) => {
+      const next: ActiveEnvState = {
+        cacheKey: targetSpec.key,
+        url: targetSpec.url,
+        label: targetSpec.label,
+        rotationY: targetSpec.rotationY,
+        tex: envTarget.texture,
+      };
+      if (activeKeyRef.current !== null && activeKeyRef.current !== targetSpec.key && !reducedMotion) {
+        pendingSwapRef.current = next;
+        fadeStateRef.current = 'fade-out';
+      } else {
+        pendingSwapRef.current = null;
+        activeKeyRef.current = next.cacheKey;
+        setActiveEnv(next);
+        fadeStateRef.current = reducedMotion ? 'steady' : 'fade-in';
+      }
+      environmentStore.setLoaded(next.label, null);
+    };
+
+    const cached = cache.get(targetSpec.url);
+    if (cached) {
+      // Refresh LRU insertion order
+      cache.delete(targetSpec.url);
+      cache.set(targetSpec.url, cached);
+      applyEnvTarget(cached);
+      return;
+    }
 
     const run = async () => {
-      const ok = await probeHdriUrl(url, `hdri-${mood}`);
-      if (!ok || cancelled) return;
+      if (hdriProbeCache.get(targetSpec.url) === false) {
+        if (!cancelled) {
+          environmentStore.setLoaded('Procedural fallback', `Using procedural lighting (${targetSpec.label} unavailable)`);
+        }
+        return;
+      }
 
-      const loader = new HDRLoader();
-      const pmrem = new THREE.PMREMGenerator(gl);
-      pmrem.compileEquirectangularShader();
+      environmentStore.setLoading(presetId);
+      let pmrem: THREE.PMREMGenerator | null = null;
+      let rawHdr: THREE.DataTexture | null = null;
       try {
-        const rawHdr = await loader.loadAsync(url);
-        if (cancelled) {
-          rawHdr.dispose();
-          pmrem.dispose();
+        // Fetch once and parse directly to avoid Range 206 cache reuse and the missing
+        // return after onError in Three.js r183 DataTextureLoader.load().
+        const res = await fetch(targetSpec.url, { signal: abortController.signal });
+        if (!res.ok) {
+          hdriProbeCache.set(targetSpec.url, false);
+          warnHdriOnce(presetId, `HDRI missing (${res.status}) at ${targetSpec.url}; using procedural RoomEnvironment.`);
+          if (!cancelled) {
+            environmentStore.setLoaded('Procedural fallback', `Using procedural lighting (${targetSpec.label} unavailable)`);
+          }
           return;
         }
-        const envTarget = pmrem.fromEquirectangular(rawHdr);
-        rawHdr.dispose();
-        pmrem.dispose();
-
-        if (activeMoodRef.current !== null && activeMoodRef.current !== mood && !reducedMotion) {
-          // Keep old target alive until fade-out finishes, then swap and dispose it.
-          pendingTargetRef.current?.dispose();
-          pendingTargetRef.current = envTarget;
-          pendingSwapRef.current = { mood, tex: envTarget.texture };
-          fadeStateRef.current = 'fade-out';
-        } else {
-          pendingTargetRef.current?.dispose();
-          pendingTargetRef.current = null;
-          activeTargetRef.current?.dispose();
-          activeTargetRef.current = envTarget;
-          activeMoodRef.current = mood;
-          targetIntensityRef.current = HDRI_TARGET_INTENSITY[mood];
-          setHdriTexture({ mood, tex: envTarget.texture });
-          fadeStateRef.current = reducedMotion ? 'steady' : 'fade-in';
+        const ct = (res.headers.get('content-type') ?? '').toLowerCase();
+        if (ct.includes('text/html')) {
+          hdriProbeCache.set(targetSpec.url, false);
+          warnHdriOnce(presetId, `No HDRI at ${targetSpec.url} (HTML fallback); using procedural RoomEnvironment.`);
+          if (!cancelled) {
+            environmentStore.setLoaded('Procedural fallback', `Using procedural lighting (${targetSpec.label} unavailable)`);
+          }
+          return;
         }
-      } catch {
-        pmrem.dispose();
-        warnHdriOnce(`hdri-${mood}`, `Failed to decode ${url}; using procedural RoomEnvironment.`);
+        const buf = await res.arrayBuffer();
+        if (cancelled) return;
+
+        const head = new TextDecoder().decode(new Uint8Array(buf, 0, Math.min(12, buf.byteLength)));
+        if (!head.startsWith('#?RADIANCE') && !head.startsWith('#?RGBE')) {
+          hdriProbeCache.set(targetSpec.url, false);
+          warnHdriOnce(presetId, `Invalid HDR header at ${targetSpec.url}; using procedural RoomEnvironment.`);
+          environmentStore.setLoaded('Procedural fallback', `Using procedural lighting (${targetSpec.label} unavailable)`);
+          return;
+        }
+        hdriProbeCache.set(targetSpec.url, true);
+
+        const loader = new HDRLoader();
+        const texData = loader.parse(buf);
+        if (!texData || !texData.data) {
+          throw new Error('Empty HDR texture payload');
+        }
+        rawHdr = new THREE.DataTexture(
+          texData.data,
+          texData.width,
+          texData.height,
+          THREE.RGBAFormat,
+          texData.type
+        );
+        rawHdr.colorSpace = THREE.LinearSRGBColorSpace;
+        rawHdr.minFilter = THREE.LinearFilter;
+        rawHdr.magFilter = THREE.LinearFilter;
+        rawHdr.generateMipmaps = false;
+        rawHdr.flipY = true;
+        rawHdr.needsUpdate = true;
+
+        if (cancelled) return;
+
+        pmrem = new THREE.PMREMGenerator(gl);
+        pmrem.compileEquirectangularShader();
+        const envTarget = pmrem.fromEquirectangular(rawHdr);
+
+        // Evict oldest PMREM render target if exceeding budget (never evict the currently visible one)
+        if (cache.size >= MAX_CACHED_PMREM) {
+          for (const [oldUrl, oldTarget] of cache.entries()) {
+            if (oldTarget.texture === scene.environment) continue;
+            oldTarget.dispose();
+            cache.delete(oldUrl);
+            if (cache.size < MAX_CACHED_PMREM) break;
+          }
+        }
+        cache.set(targetSpec.url, envTarget);
+        applyEnvTarget(envTarget);
+      } catch (err) {
+        if (cancelled || (err instanceof DOMException && err.name === 'AbortError')) return;
+        warnHdriOnce(presetId, `Failed to decode ${targetSpec.url}; using procedural RoomEnvironment.`);
+        environmentStore.setLoaded('Procedural fallback', `Could not decode ${targetSpec.label}`);
+      } finally {
+        rawHdr?.dispose();
+        pmrem?.dispose();
       }
     };
 
     void run();
     return () => {
       cancelled = true;
+      abortController.abort();
     };
-  }, [gl, tier, mood, isMobile, reducedMotion]);
+  }, [gl, scene, presetId, targetSpec, reducedMotion, enabled]);
 
-  useEffect(() => {
-    return () => {
-      pendingTargetRef.current?.dispose();
-      pendingTargetRef.current = null;
-      activeTargetRef.current?.dispose();
-      activeTargetRef.current = null;
-    };
-  }, []);
-
-  // Smooth cross-fade of scene.environmentIntensity tuned to ACES Filmic exposure
+  // Smooth cross-fade & rotation interpolation (zero sudden flashes)
   useFrame((_, delta) => {
-    if (!hdriTexture) return;
-    const step = reducedMotion ? 1 : Math.min(1, delta * 2.4);
-    const goal =
-      tier === 'standard' ? (isLight ? 0.52 : 0.32) : HDRI_TARGET_INTENSITY[mood];
+    if (!activeEnv) return;
+    const step = reducedMotion ? 1 : Math.min(1, delta * 2.2);
+    const goal = targetIntensityRef.current;
 
     if (fadeStateRef.current === 'fade-out') {
-      scene.environmentIntensity = THREE.MathUtils.lerp(scene.environmentIntensity, 0.04, step * 1.4);
-      if (scene.environmentIntensity <= 0.08 && pendingSwapRef.current) {
+      scene.environmentIntensity = THREE.MathUtils.lerp(scene.environmentIntensity, 0.05, step * 1.45);
+      if (scene.environmentIntensity <= 0.1 && pendingSwapRef.current) {
         const next = pendingSwapRef.current;
         pendingSwapRef.current = null;
-        activeTargetRef.current?.dispose();
-        activeTargetRef.current = pendingTargetRef.current;
-        pendingTargetRef.current = null;
-        activeMoodRef.current = next.mood;
-        setHdriTexture(next);
+        activeKeyRef.current = next.cacheKey;
+        setActiveEnv(next);
         fadeStateRef.current = 'fade-in';
       }
     } else if (fadeStateRef.current === 'fade-in') {
@@ -244,19 +395,15 @@ export const ProceduralEnvironment: React.FC<ProceduralEnvironmentProps> = ({
     } else if (Math.abs(scene.environmentIntensity - goal) > 0.005) {
       scene.environmentIntensity = THREE.MathUtils.lerp(scene.environmentIntensity, goal, step);
     }
-  });
 
-  // Apply the loaded HDRI PMREM texture directly to scene.environment (avoids drei Environment remounts)
-  useEffect(() => {
-    if (!hdriTexture) return;
-    scene.environment = hdriTexture.tex;
-    scene.environmentIntensity = targetIntensityRef.current;
-    return () => {
-      if (scene.environment === hdriTexture.tex) {
-        scene.environment = null;
-      }
-    };
-  }, [scene, hdriTexture]);
+    if ('environmentRotation' in scene && scene.environmentRotation instanceof THREE.Euler) {
+      scene.environmentRotation.y = THREE.MathUtils.lerp(
+        scene.environmentRotation.y,
+        targetRotationRef.current,
+        step
+      );
+    }
+  });
 
   return null;
 };

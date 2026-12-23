@@ -1,4 +1,13 @@
 import { DISTRICT_FOOTPRINTS } from '@/config/cityDistricts';
+import { BASE_CITY_BRIDGES } from '@/config/expansionPlots';
+
+function distToSegment(px: number, pz: number, a: [number, number], b: [number, number]): number {
+  const dx = b[0] - a[0];
+  const dz = b[1] - a[1];
+  const lenSq = dx * dx + dz * dz || 1;
+  const t = Math.max(0, Math.min(1, ((px - a[0]) * dx + (pz - a[1]) * dz) / lenSq));
+  return Math.hypot(px - (a[0] + t * dx), pz - (a[1] + t * dz));
+}
 
 export interface CarSpec {
   x: number;
@@ -23,6 +32,13 @@ export interface Circle {
   z: number;
   r: number;
 }
+
+export const CAR_VARIANT_LABELS = [
+  'Gray Zhiguli',
+  'Blue Zhiguli',
+  'Green Zhiguli',
+  'Red Zhiguli',
+] as const;
 
 const CAR_COLORS = ['#1F2A36', '#6B7075', '#C9CCCF', '#7A1F24', '#2F4A3A', '#B9B2A0', '#1B1B1D', '#3D5A80'];
 
@@ -55,12 +71,13 @@ export function generateStreetProps() {
   const rocks: StreetItemSpec[] = [];
   let n = 0;
   Object.values(DISTRICT_FOOTPRINTS).forEach((fp) => {
-    const lane = fp.roadHalfWidth - 0.5;
+    // Park along the outer curb so moving traffic cars pass cleanly down the central lane
+    const lane = fp.roadHalfWidth - 0.36;
     const maxD = fp.radius * 0.8;
     ([0, 1] as const).forEach((axis) => {
       ([-1, 1] as const).forEach((side) => {
         ([-1, 1] as const).forEach((dir) => {
-          for (let d = fp.plazaRadius + 2.2; d < maxD; d += 2.8) {
+          for (let d = fp.plazaRadius + 3.0; d < maxD; d += 2.8) {
             n += 1;
             if (rand(n) > 0.2) continue;
             const along = dir * (d + rand(n + 50) * 0.5);
@@ -134,9 +151,17 @@ export function generateStreetProps() {
     for (let rk = 0; rk < 3; rk += 1) {
       const ang = rk * 2.1 + 0.6;
       const rr = fp.radius - 1.25;
+      const rx = fp.centerX + Math.cos(ang) * rr;
+      const rz = fp.centerZ + Math.sin(ang) * rr;
+      // Keep bridge pathways, bridgeheads, and central road lanes completely free of boulders
+      const blocksBridge = BASE_CITY_BRIDGES.some((br) => distToSegment(rx, rz, br.from, br.to) < 2.8);
+      const blocksRoad =
+        Math.abs(rx - fp.centerX) < fp.roadHalfWidth + 1.25 ||
+        Math.abs(rz - fp.centerZ) < fp.roadHalfWidth + 1.25;
+      if (blocksBridge || blocksRoad) continue;
       rocks.push({
-        x: fp.centerX + Math.cos(ang) * rr,
-        z: fp.centerZ + Math.sin(ang) * rr,
+        x: rx,
+        z: rz,
         yaw: ang * 2,
         scale: 0.75 + rand(rk * 31 + fp.centerX) * 0.55,
       });
@@ -146,14 +171,16 @@ export function generateStreetProps() {
   return cache;
 }
 
-export function getStreetColliders(): Circle[] {
+export function getStreetColliders(includeCars = true): Circle[] {
   const { cars, benches } = generateStreetProps();
   const out: Circle[] = [];
-  cars.forEach((c) => {
-    const cx = Math.cos(c.yaw);
-    const cz = -Math.sin(c.yaw);
-    [-0.45, 0.45].forEach((o) => out.push({ x: c.x + cx * o, z: c.z + cz * o, r: 0.42 }));
-  });
+  if (includeCars) {
+    cars.forEach((c) => {
+      const cx = Math.cos(c.yaw);
+      const cz = -Math.sin(c.yaw);
+      [-0.45, 0.45].forEach((o) => out.push({ x: c.x + cx * o, z: c.z + cz * o, r: 0.42 }));
+    });
+  }
   benches.forEach((b) => out.push({ x: b.x, z: b.z, r: 0.3 }));
   return out;
 }

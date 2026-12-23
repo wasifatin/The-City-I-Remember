@@ -127,7 +127,7 @@ export const LegalAndTrustPages: React.FC = () => {
   return (
     <section
       aria-labelledby="legal-page-heading"
-      className="fixed inset-0 z-30 overflow-y-auto bg-midnight px-4 pt-24 pb-16 sm:px-8"
+      className="diary-scroll fixed inset-0 z-30 overflow-y-auto bg-midnight px-4 pt-28 pb-16 sm:px-8 md:pt-24"
     >
       <div className="mx-auto max-w-3xl space-y-6">
         <button

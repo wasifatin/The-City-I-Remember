@@ -99,8 +99,8 @@ const STATIC_ELEMENT_RECORDS: LivingElementRecord[] = [
     emotionTags: ['pride', 'gratitude', 'hope'],
     districtId: 'learning-quarter',
     buildingType: 'shaheed_monument',
-    posX: 15.4,
-    posZ: -14.4,
+    posX: 23.5,
+    posZ: -7.5,
   },
   {
     id: 'elem-college-learning',

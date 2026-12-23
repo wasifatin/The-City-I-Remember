@@ -11,19 +11,31 @@ import { CityAtmosphere } from '@/components/city/CityAtmosphere';
 import { ReflectiveWater } from '@/components/city/ReflectiveWater';
 import { DistrictIslands } from '@/components/city/DistrictIslands';
 import { PersonalWorldLayer } from '@/components/city/PersonalWorldLayer';
+import {
+  PlacedElementsAndDragLayer,
+  type DragTargetRef,
+} from '@/components/city/PlacedElementsAndDragLayer';
+import { collectDraggableSceneItems } from '@/config/draggableSceneCatalog';
+import type { WorldElementKind } from '@/config/worldElementsRegistry';
 import { InstancedCityBuildings } from '@/components/city/InstancedBuildings';
 import { BuildingRiseSequence } from '@/components/city/BuildingRiseSequence';
 import { ConstellationArcs } from '@/components/city/ConstellationArcs';
 import { UnfinishedAndLandmarksLayer } from '@/components/city/UnfinishedBuildingsLayer';
 import { MemoryTreeGrove } from '@/components/city/MemoryTreeGrove';
 import { FuturisticLayer } from '@/components/city/FuturisticLayer';
-import { EffectComposer, Bloom, Vignette, Noise, ToneMapping, HueSaturation, BrightnessContrast, N8AO, DepthOfField } from '@react-three/postprocessing';
+import { EffectComposer, Bloom, Vignette } from '@react-three/postprocessing';
 import { WalkMode } from '@/components/city/WalkMode';
 import { StreetDetails } from '@/components/city/StreetDetails';
+import { DrivableCarsLayer } from '@/components/city/DrivableCarsLayer';
 import { buildWalkArea } from '@/components/city/walkableMap';
 import { useWalkMode } from '@/lib/walkMode';
 import { useQualityTier } from '@/lib/qualityTier';
-import { ToneMappingMode } from 'postprocessing';
+import {
+  emitCameraHeading,
+  getEnvironmentPreset,
+  resolveEnvironmentPresetId,
+  useEnvironmentStore,
+} from '@/config/environmentPresets';
 import { ProceduralEnvironment } from '@/components/city/RealismKit';
 import { AnimalLife } from '@/components/city/AnimalLife';
 import { useFutureFx } from '@/lib/futureFx';
@@ -32,7 +44,90 @@ export type CameraAdjustCommand =
   | { type: 'rotate'; deltaAzimuth: number; nonce: number }
   | { type: 'tilt'; nonce: number }
   | { type: 'zoom'; factor: number; nonce: number }
+  | { type: 'focus'; target: [number, number, number]; zoom?: number; duration?: number; nonce: number }
   | { type: 'reset'; nonce: number };
+
+const ORBIT_UP = new THREE.Vector3(0, 1, 0);
+const CAM_FWD = new THREE.Vector3();
+const CAM_RIGHT = new THREE.Vector3();
+const CAM_MOVE = new THREE.Vector3();
+const CAM_OFFSET = new THREE.Vector3();
+
+const AdaptiveDprController: React.FC<{ minDpr: number; maxDpr: number; active: boolean }> = ({
+  minDpr,
+  maxDpr,
+  active,
+}) => {
+  const { gl } = useThree();
+  const emaDeltaRef = useRef(0.016);
+  const accumRef = useRef(0);
+  const curDprRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const base = typeof window !== 'undefined' ? Math.max(minDpr, Math.min(window.devicePixelRatio || 1, maxDpr)) : maxDpr;
+    curDprRef.current = base;
+    gl.setPixelRatio(base);
+  }, [gl, minDpr, maxDpr]);
+
+  useFrame((_, delta) => {
+    if (!active) return;
+    const clamped = Math.min(delta, 0.1);
+    emaDeltaRef.current = emaDeltaRef.current * 0.9 + clamped * 0.1;
+    accumRef.current += delta;
+    if (accumRef.current < 1.2) return;
+    accumRef.current = 0;
+
+    const ceiling = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, maxDpr) : maxDpr;
+    const cur = curDprRef.current ?? ceiling;
+    if (emaDeltaRef.current > 0.032 && cur > minDpr) {
+      const next = Math.max(minDpr, Math.round((cur - 0.15) * 20) / 20);
+      if (next !== cur) {
+        curDprRef.current = next;
+        gl.setPixelRatio(next);
+      }
+    } else if (emaDeltaRef.current < 0.016 && cur < ceiling) {
+      const next = Math.min(ceiling, Math.round((cur + 0.1) * 20) / 20);
+      if (next !== cur) {
+        curDprRef.current = next;
+        gl.setPixelRatio(next);
+      }
+    }
+  });
+
+  return null;
+};
+
+const MapDropProjector: React.FC<{
+  projectorRef: React.MutableRefObject<
+    ((clientX: number, clientY: number) => { x: number; z: number } | null) | null
+  >;
+}> = ({ projectorRef }) => {
+  const { camera, gl } = useThree();
+  useEffect(() => {
+    const raycaster = new THREE.Raycaster();
+    const ndc = new THREE.Vector2();
+    const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.29);
+    const hit = new THREE.Vector3();
+    projectorRef.current = (clientX: number, clientY: number) => {
+      const rect = gl.domElement.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      ndc.set(
+        ((clientX - rect.left) / rect.width) * 2 - 1,
+        -((clientY - rect.top) / rect.height) * 2 + 1
+      );
+      raycaster.setFromCamera(ndc, camera);
+      if (!raycaster.ray.intersectPlane(groundPlane, hit)) return null;
+      return {
+        x: Number(Math.max(-64, Math.min(64, hit.x)).toFixed(2)),
+        z: Number(Math.max(-64, Math.min(64, hit.z)).toFixed(2)),
+      };
+    };
+    return () => {
+      projectorRef.current = null;
+    };
+  }, [camera, gl, projectorRef]);
+  return null;
+};
 
 interface CameraRigProps {
   flyRequest: CameraFlyRequest | null;
@@ -40,6 +135,8 @@ interface CameraRigProps {
   isDrifting: boolean;
   dragLocked?: boolean;
   reducedMotion: boolean;
+  resetTarget: [number, number, number];
+  resetZoom: number;
 }
 
 const CameraRig: React.FC<CameraRigProps> = ({
@@ -48,12 +145,18 @@ const CameraRig: React.FC<CameraRigProps> = ({
   isDrifting,
   dragLocked = false,
   reducedMotion,
+  resetTarget,
+  resetZoom,
 }) => {
   const controlsRef = useRef<MapControlsImpl | null>(null);
   const { camera } = useThree();
   const keysPressedRef = useRef<Set<string>>(new Set());
   const [adjustCommand, setAdjustCommand] = useState<CameraAdjustCommand | null>(null);
   const activeFlyTweenRef = useRef<gsap.core.Tween | null>(null);
+  const resetTargetRef = useRef(resetTarget);
+  const resetZoomRef = useRef(resetZoom);
+  resetTargetRef.current = resetTarget;
+  resetZoomRef.current = resetZoom;
 
   const stopProgrammaticCamera = () => {
     if (activeFlyTweenRef.current) {
@@ -90,7 +193,7 @@ const CameraRig: React.FC<CameraRigProps> = ({
   useEffect(() => {
     const ortho = camera as THREE.OrthographicCamera;
     if (!enteredCity) {
-      ortho.zoom = 13.5;
+      ortho.zoom = Math.max(9.2, Math.round(resetZoomRef.current * 0.78 * 10) / 10);
       ortho.updateProjectionMatrix();
     }
   }, [camera, enteredCity]);
@@ -115,9 +218,10 @@ const CameraRig: React.FC<CameraRigProps> = ({
       } else if ((k === 'r' || k === '0') && controlsRef.current) {
         const c = controlsRef.current;
         const ortho = camera as THREE.OrthographicCamera;
-        c.target.set(0, 0, 2);
-        camera.position.set(36, 30, 38);
-        ortho.zoom = 17.5;
+        const [rx, ry, rz] = resetTarget;
+        c.target.set(rx, ry, rz);
+        camera.position.set(rx + 36, ry + 30, rz + 36);
+        ortho.zoom = resetZoom;
         ortho.updateProjectionMatrix();
         c.update();
       }
@@ -131,7 +235,7 @@ const CameraRig: React.FC<CameraRigProps> = ({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [enteredCity, camera]);
+  }, [enteredCity, camera, resetTarget, resetZoom]);
 
   // Imperative UI orbit/tilt/zoom/reset adjustments
   useEffect(() => {
@@ -141,18 +245,111 @@ const CameraRig: React.FC<CameraRigProps> = ({
 
     if (adjustCommand.type === 'rotate') {
       const offset = camera.position.clone().sub(controls.target);
-      offset.applyAxisAngle(new THREE.Vector3(0, 1, 0), adjustCommand.deltaAzimuth);
-      camera.position.copy(controls.target).add(offset);
-      controls.update();
+      const spherical = new THREE.Spherical().setFromVector3(offset);
+      const endTheta = spherical.theta + adjustCommand.deltaAzimuth;
+      if (reducedMotion) {
+        spherical.theta = endTheta;
+        offset.setFromSpherical(spherical);
+        camera.position.copy(controls.target).add(offset);
+        controls.update();
+      } else {
+        stopProgrammaticCamera();
+        const proxy = { theta: spherical.theta };
+        controls.enableDamping = false;
+        activeFlyTweenRef.current = gsap.to(proxy, {
+          theta: endTheta,
+          duration: 0.45,
+          ease: 'power2.out',
+          onUpdate: () => {
+            spherical.theta = proxy.theta;
+            offset.setFromSpherical(spherical);
+            camera.position.copy(controls.target).add(offset);
+            controls.update();
+          },
+          onComplete: () => {
+            controls.enableDamping = true;
+            controls.update();
+            activeFlyTweenRef.current = null;
+          },
+        });
+      }
     } else if (adjustCommand.type === 'tilt') {
       const offset = camera.position.clone().sub(controls.target);
       const spherical = new THREE.Spherical().setFromVector3(offset);
       // Cycle calmly between street vista (high phi) and aerial isometric (mid phi)
       const nextPhi = spherical.phi > 1.1 ? 0.82 : 1.32;
-      spherical.phi = nextPhi;
-      offset.setFromSpherical(spherical);
-      camera.position.copy(controls.target).add(offset);
-      controls.update();
+      if (reducedMotion) {
+        spherical.phi = nextPhi;
+        offset.setFromSpherical(spherical);
+        camera.position.copy(controls.target).add(offset);
+        controls.update();
+      } else {
+        stopProgrammaticCamera();
+        const proxy = { phi: spherical.phi };
+        controls.enableDamping = false;
+        activeFlyTweenRef.current = gsap.to(proxy, {
+          phi: nextPhi,
+          duration: 0.55,
+          ease: 'power2.out',
+          onUpdate: () => {
+            spherical.phi = proxy.phi;
+            offset.setFromSpherical(spherical);
+            camera.position.copy(controls.target).add(offset);
+            controls.update();
+          },
+          onComplete: () => {
+            controls.enableDamping = true;
+            controls.update();
+            activeFlyTweenRef.current = null;
+          },
+        });
+      }
+    } else if (adjustCommand.type === 'focus') {
+      const [tx, ty, tz] = adjustCommand.target;
+      const targetZoom = adjustCommand.zoom ?? ortho.zoom;
+      const offset = camera.position.clone().sub(controls.target);
+      stopProgrammaticCamera();
+      if (reducedMotion) {
+        controls.target.set(tx, ty, tz);
+        camera.position.set(tx + offset.x, ty + offset.y, tz + offset.z);
+        ortho.zoom = targetZoom;
+        ortho.updateProjectionMatrix();
+        controls.update();
+      } else {
+        const proxy = {
+          tx: controls.target.x,
+          ty: controls.target.y,
+          tz: controls.target.z,
+          px: camera.position.x,
+          py: camera.position.y,
+          pz: camera.position.z,
+          zoom: ortho.zoom,
+        };
+        controls.enableDamping = false;
+        activeFlyTweenRef.current = gsap.to(proxy, {
+          tx,
+          ty,
+          tz,
+          px: tx + offset.x,
+          py: ty + offset.y,
+          pz: tz + offset.z,
+          zoom: targetZoom,
+          duration: adjustCommand.duration ?? 0.9,
+          ease: 'power3.out',
+          onUpdate: () => {
+            controls.target.set(proxy.tx, proxy.ty, proxy.tz);
+            camera.position.set(proxy.px, proxy.py, proxy.pz);
+            ortho.zoom = proxy.zoom;
+            ortho.updateProjectionMatrix();
+            controls.update();
+          },
+          onComplete: () => {
+            controls.enableDamping = true;
+            controls.update();
+            activeFlyTweenRef.current = null;
+          },
+        });
+      }
     } else if (adjustCommand.type === 'zoom') {
       stopProgrammaticCamera();
       const targetZoom = THREE.MathUtils.clamp(ortho.zoom * adjustCommand.factor, 8.5, 96);
@@ -172,10 +369,12 @@ const CameraRig: React.FC<CameraRigProps> = ({
       }
     } else if (adjustCommand.type === 'reset') {
       stopProgrammaticCamera();
+      const [rx, ry, rz] = resetTargetRef.current;
+      const rZoom = resetZoomRef.current;
       if (reducedMotion) {
-        controls.target.set(0, 0, 2);
-        camera.position.set(36, 30, 38);
-        ortho.zoom = 17.5;
+        controls.target.set(rx, ry, rz);
+        camera.position.set(rx + 36, ry + 30, rz + 36);
+        ortho.zoom = rZoom;
         ortho.updateProjectionMatrix();
         controls.update();
       } else {
@@ -190,13 +389,13 @@ const CameraRig: React.FC<CameraRigProps> = ({
         };
         controls.enableDamping = false;
         activeFlyTweenRef.current = gsap.to(proxy, {
-          tx: 0,
-          ty: 0,
-          tz: 2,
-          px: 36,
-          py: 30,
-          pz: 38,
-          zoom: 17.5,
+          tx: rx,
+          ty: ry,
+          tz: rz,
+          px: rx + 36,
+          py: ry + 30,
+          pz: rz + 36,
+          zoom: rZoom,
           duration: 0.75,
           ease: 'power3.out',
           onUpdate: () => {
@@ -220,6 +419,23 @@ const CameraRig: React.FC<CameraRigProps> = ({
     const controls = controlsRef.current;
     if (!controls) return;
 
+    // Softly keep pan target inside the navigable harbor bounds
+    const clampedX = THREE.MathUtils.clamp(controls.target.x, -52, 52);
+    const clampedZ = THREE.MathUtils.clamp(controls.target.z, -48, 52);
+    if (clampedX !== controls.target.x || clampedZ !== controls.target.z) {
+      const dx = clampedX - controls.target.x;
+      const dz = clampedZ - controls.target.z;
+      controls.target.x = clampedX;
+      controls.target.z = clampedZ;
+      camera.position.x += dx;
+      camera.position.z += dz;
+    }
+
+    // Broadcast live camera azimuth to the UI compass (zero React re-renders)
+    const offsetX = camera.position.x - controls.target.x;
+    const offsetZ = camera.position.z - controls.target.z;
+    emitCameraHeading((Math.atan2(offsetX, offsetZ) * 180) / Math.PI);
+
     if (isDrifting && !reducedMotion) {
       const t = state.clock.elapsedTime;
       controls.target.x += Math.sin(t * 0.25) * delta * 0.35;
@@ -229,29 +445,28 @@ const CameraRig: React.FC<CameraRigProps> = ({
 
     const keys = keysPressedRef.current;
     if (keys.size > 0) {
-      const forward = new THREE.Vector3();
-      camera.getWorldDirection(forward);
-      forward.y = 0;
-      forward.normalize();
-      const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
+      camera.getWorldDirection(CAM_FWD);
+      CAM_FWD.y = 0;
+      if (CAM_FWD.lengthSq() > 0.0001) CAM_FWD.normalize();
+      CAM_RIGHT.crossVectors(CAM_FWD, ORBIT_UP).normalize();
       const panSpeed = delta * 18;
-      const move = new THREE.Vector3();
+      CAM_MOVE.set(0, 0, 0);
 
-      if (keys.has('w') || keys.has('arrowup')) move.addScaledVector(forward, panSpeed);
-      if (keys.has('s') || keys.has('arrowdown')) move.addScaledVector(forward, -panSpeed);
-      if (keys.has('d') || keys.has('arrowright')) move.addScaledVector(right, panSpeed);
-      if (keys.has('a') || keys.has('arrowleft')) move.addScaledVector(right, -panSpeed);
+      if (keys.has('w') || keys.has('arrowup')) CAM_MOVE.addScaledVector(CAM_FWD, panSpeed);
+      if (keys.has('s') || keys.has('arrowdown')) CAM_MOVE.addScaledVector(CAM_FWD, -panSpeed);
+      if (keys.has('d') || keys.has('arrowright')) CAM_MOVE.addScaledVector(CAM_RIGHT, panSpeed);
+      if (keys.has('a') || keys.has('arrowleft')) CAM_MOVE.addScaledVector(CAM_RIGHT, -panSpeed);
 
-      if (move.lengthSq() > 0) {
-        controls.target.add(move);
-        camera.position.add(move);
+      if (CAM_MOVE.lengthSq() > 0) {
+        controls.target.add(CAM_MOVE);
+        camera.position.add(CAM_MOVE);
       }
 
       if (keys.has('q') || keys.has('e')) {
         const dir = keys.has('q') ? 1 : -1;
-        const offset = camera.position.clone().sub(controls.target);
-        offset.applyAxisAngle(new THREE.Vector3(0, 1, 0), dir * delta * 1.4);
-        camera.position.copy(controls.target).add(offset);
+        CAM_OFFSET.copy(camera.position).sub(controls.target);
+        CAM_OFFSET.applyAxisAngle(ORBIT_UP, dir * delta * 1.4);
+        camera.position.copy(controls.target).add(CAM_OFFSET);
       }
 
       controls.update();
@@ -330,10 +545,14 @@ const CameraRig: React.FC<CameraRigProps> = ({
       minPolarAngle={0.22}
       minZoom={8.5}
       maxZoom={96}
-      rotateSpeed={0.75}
+      rotateSpeed={0.72}
       panSpeed={0.95}
       zoomSpeed={0.95}
       screenSpacePanning={false}
+      touches={{
+        ONE: THREE.TOUCH.PAN,
+        TWO: THREE.TOUCH.DOLLY_ROTATE,
+      }}
     />
   );
 };
@@ -382,16 +601,53 @@ export const CityCanvas: React.FC = () => {
     customPlots,
     customBridges,
     worldElements,
+    sceneTransforms,
     customizeMode,
     selectedWorldItem,
     setSelectedWorldItem,
     isDraggingWorldItem,
     setIsDraggingWorldItem,
+    addWorldElement,
     moveWorldItem,
     flyToPlot,
     canvasWrapperRef,
     activateWebGLFallback,
   } = useCity();
+
+  const [showcaseDrag, setShowcaseDrag] = useState<DragTargetRef | null>(null);
+  const showcaseDragRef = useRef(showcaseDrag);
+  showcaseDragRef.current = showcaseDrag;
+  useEffect(() => {
+    const end = () => {
+      if (showcaseDragRef.current) {
+        setShowcaseDrag(null);
+        setIsDraggingWorldItem(false);
+        document.body.style.cursor = 'auto';
+      }
+    };
+    window.addEventListener('pointerup', end);
+    return () => window.removeEventListener('pointerup', end);
+  }, [setIsDraggingWorldItem]);
+
+  const draggableSceneItems = useMemo(
+    () =>
+      !user && customizeMode
+        ? collectDraggableSceneItems({
+            districts,
+            customPlots,
+            customBridges,
+            buildings,
+            landmarks,
+            sceneTransforms,
+          })
+        : [],
+    [user, customizeMode, districts, customPlots, customBridges, buildings, landmarks, sceneTransforms]
+  );
+
+  const [dropActive, setDropActive] = useState(false);
+  const projectDropPointRef = useRef<
+    ((clientX: number, clientY: number) => { x: number; z: number } | null) | null
+  >(null);
 
   const reducedMotion = useReducedMotionPreference();
   const treeSettingsQuery = useTreeSettingsQuery(user?.id ?? null);
@@ -399,14 +655,52 @@ export const CityCanvas: React.FC = () => {
   const [tabHidden, setTabHidden] = useState<boolean>(() =>
     typeof document !== 'undefined' ? document.visibilityState === 'hidden' : false
   );
-  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  const [viewport, setViewport] = useState<{ w: number; h: number }>(() =>
+    typeof window !== 'undefined'
+      ? { w: window.innerWidth, h: window.innerHeight }
+      : { w: 1280, h: 720 }
   );
+  const isNarrowMobile = viewport.w < 640;
+  const isTablet = viewport.w >= 640 && viewport.w < 1024;
+  const isMobileViewport = viewport.w < 768 || (viewport.h < 500 && viewport.w < 960);
+
+  // Pace secondary ambient hydration cleanly once the user enters the city so Entrance boot/reload is instant
+  // and heavy shader/GLB waves spread over settled frames instead of freezing the main thread.
+  const [ambientStage, setAmbientStage] = useState(0);
+  const hdrReady = ambientStage >= 3;
+  const ambientReady = ambientStage >= 2;
+
+  useEffect(() => {
+    if (!enteredCity) {
+      setAmbientStage(0);
+      return undefined;
+    }
+    let alive = true;
+    let rafId = 0;
+    let timerId = 0;
+    const scheduleStage = (nextStage: number, waitMs: number, thenNext?: () => void) => {
+      timerId = window.setTimeout(() => {
+        rafId = window.requestAnimationFrame(() => {
+          rafId = window.requestAnimationFrame(() => {
+            if (!alive) return;
+            setAmbientStage(nextStage);
+            thenNext?.();
+          });
+        });
+      }, waitMs);
+    };
+    scheduleStage(1, 140, () => scheduleStage(2, 260, () => scheduleStage(3, 320)));
+    return () => {
+      alive = false;
+      window.clearTimeout(timerId);
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [enteredCity]);
 
   useEffect(() => {
     if (typeof document === 'undefined' || typeof window === 'undefined') return undefined;
     const onVisibility = () => setTabHidden(document.visibilityState === 'hidden');
-    const onResize = () => setIsMobileViewport(window.innerWidth < 768);
+    const onResize = () => setViewport({ w: window.innerWidth, h: window.innerHeight });
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('resize', onResize, { passive: true });
     return () => {
@@ -418,9 +712,21 @@ export const CityCanvas: React.FC = () => {
   const { neon: neonFx } = useFutureFx();
   const { active: walkActive } = useWalkMode();
   const { tier: qualityTierValue } = useQualityTier();
+  const envState = useEnvironmentStore();
   const isRealistic = qualityTierValue === 'realistic';
-  const walkDofOn = walkActive && isRealistic && !isMobileViewport && !reducedMotion;
+  const highFxEnabled = isRealistic && !autoLowFpsDisabled && !isMobileViewport;
+  const minDpr = isMobileViewport ? 1.2 : 0.9;
+  const maxDpr = isMobileViewport ? 1.55 : isRealistic ? 1.65 : 1.3;
+  const [shadowEnabled] = useState(() => !isMobileViewport);
+  const [fixedShadowMapSize] = useState(() => (isMobileViewport ? 768 : 1024));
   const isRainyWeather = weatherLayerOn && computedWeather.preset.particleKind === 'rain';
+  const activeEnvPresetId = resolveEnvironmentPresetId(
+    envState.selection,
+    activeDistrictId,
+    themeMode
+  );
+  const activeEnvPreset = getEnvironmentPreset(activeEnvPresetId);
+  const activeEnvLighting = themeMode === 'light' ? activeEnvPreset.day : activeEnvPreset.night;
   const walkArea = useMemo(
     () =>
       walkActive
@@ -432,6 +738,7 @@ export const CityCanvas: React.FC = () => {
             buildings,
             worldElements,
             useManifestFootprints: isRealistic,
+            excludeParkedCars: true,
           })
         : null,
     [walkActive, user, starterPlot, customPlots, customBridges, buildings, worldElements, isRealistic]
@@ -455,25 +762,70 @@ export const CityCanvas: React.FC = () => {
   );
 
   const midYear = Math.round((timeTravelRange[0] + timeTravelRange[1]) / 2);
+  const resetTarget = useMemo<[number, number, number]>(
+    () => (user ? [starterPlot.centerX, 0, starterPlot.centerZ] : [0, 0, 2]),
+    [user, starterPlot.centerX, starterPlot.centerZ]
+  );
+  const resetZoom = user
+    ? isNarrowMobile
+      ? 16
+      : 22
+    : isNarrowMobile
+      ? 11.4
+      : isTablet
+        ? 14.5
+        : 17.5;
 
   return (
     <div
       ref={canvasWrapperRef}
       tabIndex={-1}
-      className="fixed inset-0 z-0 select-none outline-none"
+      className={`fixed inset-0 z-0 select-none outline-none transition-shadow ${
+        dropActive ? 'ring-4 ring-inset ring-gold/75' : ''
+      }`}
       style={{ backgroundColor: themeMode === 'light' ? '#D5E5EE' : '#101820' }}
       aria-label="Interactive 3D isometric city of memories. Drag to pan, scroll to zoom, click any building to read its story."
+      onDragOver={(e) => {
+        if (
+          e.dataTransfer.types.includes('application/x-city-element') ||
+          e.dataTransfer.types.includes('text/plain')
+        ) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
+          if (!dropActive) setDropActive(true);
+        }
+      }}
+      onDragLeave={() => {
+        if (dropActive) setDropActive(false);
+      }}
+      onDrop={(e) => {
+        setDropActive(false);
+        const kind = (
+          e.dataTransfer.getData('application/x-city-element') ||
+          e.dataTransfer.getData('text/plain')
+        ).trim() as WorldElementKind;
+        if (!kind) return;
+        e.preventDefault();
+        const coords = projectDropPointRef.current?.(e.clientX, e.clientY) ?? undefined;
+        addWorldElement(kind, undefined, coords);
+      }}
     >
+      {dropActive && (
+        <div className="pointer-events-none fixed left-1/2 top-20 z-30 -translate-x-1/2 rounded-full border border-gold/70 bg-midnight/90 px-4 py-1.5 font-ui-label text-xs text-gold shadow-lg">
+          Drop element anywhere on the 3D map to place it
+        </div>
+      )}
       <Canvas
         orthographic
-        shadows={isMobileViewport ? false : 'soft'}
+        shadows={shadowEnabled}
         frameloop={tabHidden || listViewOpen || authModalOpen || route !== '/' ? 'demand' : 'always'}
-        dpr={isMobileViewport ? [1, 1.5] : [1, 2]}
+        dpr={[minDpr, maxDpr]}
         gl={{
           powerPreference: 'high-performance',
           antialias: !isMobileViewport,
           alpha: false,
           preserveDrawingBuffer: true,
+          toneMapping: THREE.ACESFilmicToneMapping,
         }}
         onCreated={({ gl }) => {
           glCleanupRef.current?.();
@@ -490,7 +842,7 @@ export const CityCanvas: React.FC = () => {
         }}
         camera={{
           position: [36, 30, 36],
-          zoom: 14,
+          zoom: Math.max(9.5, Math.round(resetZoom * 0.8 * 10) / 10),
           near: 0.1,
           far: 260,
         }}
@@ -501,16 +853,25 @@ export const CityCanvas: React.FC = () => {
           }
         }}
       >
+        <AdaptiveDprController
+          minDpr={minDpr}
+          maxDpr={maxDpr}
+          active={!tabHidden && !listViewOpen && !authModalOpen && route === '/'}
+        />
+        <MapDropProjector projectorRef={projectDropPointRef} />
         <ProceduralEnvironment
           isLight={themeMode === 'light'}
+          presetId={activeEnvPresetId}
           weatherId={weatherLayerOn ? computedWeather.preset.id : 'peace'}
           timeTravelActive={timeTravelLayerOn}
           timeTravelMidYear={midYear}
           isMobile={isMobileViewport}
           reducedMotion={reducedMotion}
+          enabled={hdrReady && !tabHidden && !listViewOpen && route === '/'}
         />
         <CityAtmosphere
           themeMode={themeMode}
+          presetId={activeEnvPresetId}
           enteredCity={enteredCity}
           reducedMotion={reducedMotion}
           weatherEnabled={weatherLayerOn}
@@ -520,18 +881,20 @@ export const CityCanvas: React.FC = () => {
           timeTravelActive={timeTravelLayerOn}
           timeTravelMidYear={midYear}
           autoLowFpsDisabled={autoLowFpsDisabled}
-          shadowMapSize={isMobileViewport ? 1024 : 2048}
+          shadowMapSize={fixedShadowMapSize}
           onLowFpsTrigger={reportLowFpsFallback}
         />
 
         {!walkActive && (
           <CameraRig
-          flyRequest={cameraFlyRequest}
-          enteredCity={enteredCity}
-          isDrifting={createWizardOpen}
-          dragLocked={isDraggingWorldItem}
-          reducedMotion={reducedMotion}
-        />
+            flyRequest={cameraFlyRequest}
+            enteredCity={enteredCity}
+            isDrifting={createWizardOpen}
+            dragLocked={isDraggingWorldItem}
+            reducedMotion={reducedMotion}
+            resetTarget={resetTarget}
+            resetZoom={resetZoom}
+          />
         )}
         {walkActive && walkArea && (
           <WalkMode
@@ -546,7 +909,7 @@ export const CityCanvas: React.FC = () => {
           tintColor="#192935"
           shimmerColor={computedWeather.preset.accentSwatch}
           reducedMotion={reducedMotion}
-          planarReflections={isRealistic && walkActive && !isMobileViewport && !autoLowFpsDisabled}
+          planarReflections={false}
         />
 
         {user ? (
@@ -569,23 +932,65 @@ export const CityCanvas: React.FC = () => {
             onFlyToPlot={flyToPlot}
           />
         ) : (
-          <DistrictIslands
-            themeMode={themeMode}
-            isRainy={isRainyWeather}
-            districts={districts}
-            buildings={buildings}
-            customPlots={customPlots}
-            customBridges={customBridges}
-            activeDistrictId={activeDistrictId}
-            reducedMotion={reducedMotion}
-            calmMode={calmMode}
-            elementLights={elementLights}
-            lightSwitchMode={lightSwitchMode}
-            onSelectDistrict={flyToDistrict}
-            onSelectCustomPlot={flyToPlot}
-            onSelectMemory={(memoryId) => selectBuildingByMemoryId(memoryId)}
-            onToggleLight={toggleElementLight}
-          />
+          <>
+            <DistrictIslands
+              themeMode={themeMode}
+              isRainy={isRainyWeather}
+              ambientStage={ambientStage}
+              districts={districts}
+              buildings={buildings}
+              customPlots={customPlots}
+              customBridges={customBridges}
+              activeDistrictId={activeDistrictId}
+              reducedMotion={reducedMotion}
+              calmMode={calmMode}
+              elementLights={elementLights}
+              lightSwitchMode={lightSwitchMode}
+              customizeMode={customizeMode}
+              sceneTransforms={sceneTransforms}
+              selectedPlotId={
+                selectedWorldItem?.kind === 'plot' ? selectedWorldItem.id : null
+              }
+              onSelectDistrict={flyToDistrict}
+              onSelectCustomPlot={flyToPlot}
+              onStartDragPlot={(plotId, plotName) => {
+                const target: DragTargetRef = { kind: 'plot', id: plotId, label: plotName };
+                setShowcaseDrag(target);
+                setSelectedWorldItem(target);
+                setIsDraggingWorldItem(true);
+                document.body.style.cursor = 'grabbing';
+              }}
+              onSelectMemory={(memoryId) => selectBuildingByMemoryId(memoryId)}
+              onToggleLight={toggleElementLight}
+            />
+            <PlacedElementsAndDragLayer
+              themeMode={themeMode}
+              reducedMotion={reducedMotion}
+              worldElements={worldElements}
+              buildings={buildings}
+              draggableSceneItems={draggableSceneItems}
+              elementLights={elementLights}
+              lightSwitchMode={lightSwitchMode}
+              customizeMode={customizeMode}
+              selectedWorldItem={selectedWorldItem}
+              onSelectWorldItem={setSelectedWorldItem}
+              onDraggingChange={setIsDraggingWorldItem}
+              onMoveItem={moveWorldItem}
+              onToggleLight={toggleElementLight}
+              activeDrag={showcaseDrag}
+              onStartExternalDrag={(target) => {
+                setShowcaseDrag(target);
+                setSelectedWorldItem(target);
+                setIsDraggingWorldItem(true);
+                document.body.style.cursor = 'grabbing';
+              }}
+              onEndExternalDrag={() => {
+                setShowcaseDrag(null);
+                setIsDraggingWorldItem(false);
+                document.body.style.cursor = 'auto';
+              }}
+            />
+          </>
         )}
 
         <InstancedCityBuildings
@@ -604,8 +1009,9 @@ export const CityCanvas: React.FC = () => {
           emptyDistrictIds={user ? [] : emptyDistrictIds}
           elementLights={elementLights}
           lightSwitchMode={lightSwitchMode}
+          sceneTransforms={sceneTransforms}
           onSelect={(memoryId) => {
-            if (customizeMode && user) {
+            if (customizeMode) {
               setSelectedWorldItem({ kind: 'building', id: memoryId });
               return;
             }
@@ -618,11 +1024,13 @@ export const CityCanvas: React.FC = () => {
 
         <UnfinishedAndLandmarksLayer
           themeMode={themeMode}
+          showLabels={enteredCity && !listViewOpen}
           buildings={buildings}
           landmarks={user ? [] : landmarks}
           selectedMemoryId={selectedMemoryId}
           hoveredBuildingId={hoveredBuildingId}
           matchedMemoryIds={matchedMemoryIds}
+          sceneTransforms={sceneTransforms}
           onSelect={(memoryId) => selectBuildingByMemoryId(memoryId)}
           onHover={setHoveredBuildingId}
         />
@@ -635,6 +1043,7 @@ export const CityCanvas: React.FC = () => {
             treeIsPublic={treeSettingsQuery.data?.isPublic ?? false}
             walkingTree={treeWalking}
             reducedMotion={reducedMotion}
+            sceneTransforms={sceneTransforms}
             onStopWalk={() => setTreeWalking(false)}
             onSelectMemory={(memoryId) => selectBuildingByMemoryId(memoryId)}
           />
@@ -655,10 +1064,25 @@ export const CityCanvas: React.FC = () => {
           <BuildingRiseSequence building={risingBuilding} reducedMotion={reducedMotion} />
         )}
 
-        {!user && <StreetDetails />}
-        {!user && <AnimalLife buildings={buildings} reducedMotion={reducedMotion} />}
+        {user ? (
+          <DrivableCarsLayer
+            parkedCars={[]}
+            buildings={buildings}
+            includeTraffic={false}
+            reducedMotion={reducedMotion}
+            isLight={themeMode === 'light'}
+          />
+        ) : ambientReady ? (
+          <StreetDetails
+            buildings={buildings}
+            reducedMotion={reducedMotion}
+            isLight={themeMode === 'light'}
+            sceneTransforms={sceneTransforms}
+          />
+        ) : null}
+        {!user && ambientReady && <AnimalLife buildings={buildings} reducedMotion={reducedMotion} />}
 
-        {neonFx ? (
+        {neonFx && (
           <>
             <FuturisticLayer
               buildings={buildings}
@@ -666,49 +1090,25 @@ export const CityCanvas: React.FC = () => {
               calmMode={calmMode}
               isLight={themeMode === 'light'}
             />
-            <EffectComposer key={`fx-neon-${walkDofOn ? 'dof' : 'flat'}`} multisampling={0} enableNormalPass={false}>
-              <N8AO
-                aoRadius={0.7}
-                distanceFalloff={0.6}
-                intensity={isMobileViewport ? 1.2 : 2.2}
-                quality={isMobileViewport ? 'performance' : 'medium'}
-                halfRes={!walkActive || !isRealistic || isMobileViewport}
-              />
-              {walkDofOn ? (
-                <DepthOfField worldFocusDistance={2.2} worldFocusRange={12} bokehScale={1.35} resolutionScale={0.5} />
-              ) : <></>}
-              <Bloom
-                intensity={themeMode === 'light' ? 0.25 : calmMode ? 0.4 : 0.6}
-                luminanceThreshold={0.85}
-                luminanceSmoothing={0.3}
-                mipmapBlur
-              />
-              <HueSaturation saturation={-0.14} />
-              <BrightnessContrast contrast={0.1} brightness={-0.01} />
-              <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
-              <Noise opacity={0.03} />
-              <Vignette eskil={false} offset={0.28} darkness={themeMode === 'light' ? 0.3 : 0.65} />
-            </EffectComposer>
+            {highFxEnabled && (
+              <EffectComposer multisampling={0} enableNormalPass={false}>
+                <Bloom
+                  intensity={
+                    themeMode === 'light'
+                      ? activeEnvLighting.bloomIntensity
+                      : calmMode
+                        ? activeEnvLighting.bloomIntensity * 0.7
+                        : activeEnvLighting.bloomIntensity + 0.1
+                  }
+                  luminanceThreshold={themeMode === 'light' ? 0.94 : 0.85}
+                  luminanceSmoothing={0.3}
+                  mipmapBlur
+                />
+                <Vignette eskil={false} offset={0.28} darkness={themeMode === 'light' ? 0.3 : 0.65} />
+              </EffectComposer>
+            )}
           </>
-        ) : !isMobileViewport ? (
-          <EffectComposer key={`fx-real-${walkDofOn ? 'dof' : 'flat'}`} multisampling={0} enableNormalPass={false}>
-            <N8AO
-              aoRadius={0.7}
-              distanceFalloff={0.6}
-              intensity={2.2}
-              quality="medium"
-              halfRes={!walkActive || !isRealistic || isMobileViewport}
-            />
-            {walkDofOn ? (
-              <DepthOfField worldFocusDistance={2.2} worldFocusRange={12} bokehScale={1.35} resolutionScale={0.5} />
-            ) : <></>}
-            <Bloom intensity={0.3} luminanceThreshold={0.9} luminanceSmoothing={0.3} mipmapBlur />
-            <HueSaturation saturation={-0.14} />
-            <BrightnessContrast contrast={0.1} brightness={-0.01} />
-            <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
-            <Vignette eskil={false} offset={0.3} darkness={0.45} />
-          </EffectComposer>
-        ) : null}
+        )}
       </Canvas>
 
       {risingBuilding && (

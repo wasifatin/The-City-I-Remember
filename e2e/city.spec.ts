@@ -160,7 +160,7 @@ test.describe('The City I Remember — End-to-End Core Journeys', () => {
     await expect(page.locator('html')).not.toHaveClass(/theme-light/);
 
     // Switch to Light Mode on Entrance and verify html class + persistence
-    await page.getByRole('button', { name: /Switch to Light daylight mode/i }).click();
+    await page.getByRole('button', { name: /Switch to Day mode/i }).click();
     await expect(page.locator('html')).toHaveClass(/theme-light/);
 
     await page.reload();
@@ -176,7 +176,7 @@ test.describe('The City I Remember — End-to-End Core Journeys', () => {
       await page.waitForTimeout(450);
     }
 
-    await page.locator('header').getByRole('button', { name: /Switch to Dark night mode/i }).click();
+    await page.locator('header').getByRole('button', { name: /Switch to Night mode/i }).click();
     await expect(page.locator('html')).not.toHaveClass(/theme-light/);
 
     expect(consoleErrors).toEqual([]);
@@ -267,9 +267,11 @@ test.describe('The City I Remember — End-to-End Core Journeys', () => {
     // Open a building story via Discover and verify per-building Light Switch works
     await page.locator('header').getByRole('button', { name: /^Discover$/i }).click();
     await page.getByRole('button', { name: /The last day of school/i }).first().click();
-    await expect(page.locator('aside[role="dialog"]')).toBeVisible();
+    await expect(page.getByRole('dialog', { name: /The last day of school/i })).toBeVisible({
+      timeout: 10000,
+    });
     const panelLightBtn = page.getByRole('button', { name: /Lights:/i });
-    await expect(panelLightBtn).toBeVisible();
+    await expect(panelLightBtn).toBeVisible({ timeout: 10000 });
     const initialLabel = await panelLightBtn.innerText();
     await panelLightBtn.click();
     const toggledLabel = await panelLightBtn.innerText();
@@ -383,5 +385,48 @@ test.describe('The City I Remember — End-to-End Core Journeys', () => {
     await customizer.getByRole('button', { name: /Clear Whole Plot/i }).click();
     await customizer.getByRole('button', { name: /Clear Elements, Plots & Bridges/i }).click();
     await expect(customizer.getByText(/0 placed · 1 plot\b/i)).toBeVisible();
+  });
+
+  test('locks environment to Harbor Overview without HDR picker, loads water normal map, and allows showcase Elements Menu Bar building & storage inspection', async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') errors.push(msg.text());
+    });
+
+    await page.goto('/');
+    await page.getByRole('button', { name: /Explore the city/i }).click();
+    await page.waitForTimeout(500);
+
+    // 1. HDR Environment selector button is removed; 3D View Settings & Harbor Overview remain
+    await expect(page.getByRole('button', { name: /Choose HDR environment lighting/i })).toHaveCount(0);
+    await expect(page.getByText('Harbor Overview').first()).toBeVisible();
+    await page.getByRole('button', { name: /3D view and map settings/i }).click();
+    await expect(page.getByRole('dialog', { name: /3D view settings/i })).toBeVisible();
+    await page.getByRole('button', { name: /Close view settings/i }).click();
+
+    // 2. Elements Menu Bar opens directly in Harbor Showcase (no login required), shows storage location, filters & places elements cleanly
+    await page.locator('header').getByRole('button', { name: /Customize/i }).click();
+    const drawer = page.getByRole('dialog', { name: /Customize Plot/i });
+    await expect(drawer).toBeVisible();
+    await drawer.getByRole('button', { name: /Storage/i }).click();
+    await expect(drawer.getByText(/city_custom_layout_v3:guest/i)).toBeVisible();
+    await expect(drawer.getByText(/worldElementsRegistry\.ts/i)).toBeVisible();
+
+    // Search for uploaded element (Zhiguli / Sholashahar / house) -> place & nudge/move freely
+    await drawer.getByLabel(/Search city elements/i).fill('Zhiguli');
+    await drawer.getByRole('button', { name: /Zhiguli Ruby Sedan/i }).click();
+    await expect(drawer.getByText(/1 placed · 1 plot/i)).toBeVisible();
+    await drawer.getByRole('button', { name: /Move right/i }).click();
+
+    // Persistence check across page reload
+    await page.reload();
+    await page.getByRole('button', { name: /Explore the city/i }).click();
+    await page.locator('header').getByRole('button', { name: /Customize/i }).click();
+    await expect(page.getByRole('dialog', { name: /Customize Plot/i }).getByText(/1 placed/i)).toBeVisible();
+
+    expect(errors).toEqual([]);
   });
 });

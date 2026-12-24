@@ -1,3 +1,4 @@
+import { AccessibleCityListView } from '@/components/views/AccessibleCityListView';
 import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { WifiOff } from 'lucide-react';
@@ -16,11 +17,6 @@ import { StoryPanel } from '@/components/story/StoryPanel';
 
 const CityCanvas = lazy(() =>
   import('@/components/city/CityCanvas').then((m) => ({ default: m.CityCanvas }))
-);
-const AccessibleCityListView = lazy(() =>
-  import('@/components/views/AccessibleCityListView').then((m) => ({
-    default: m.AccessibleCityListView,
-  }))
 );
 const BuildMemoryWizard = lazy(() =>
   import('@/components/create/BuildMemoryWizard').then((m) => ({
@@ -94,11 +90,14 @@ const CityWorkspace: React.FC = () => {
     plotsModalOpen,
   } = useCity();
 
-  const showScene = route === '/' && !listViewOpen && !webglFallbackReason;
+  const showScene = enteredCity && route === '/' && !listViewOpen && !webglFallbackReason;
   const [sceneMounted, setSceneMounted] = useState(showScene);
   useEffect(() => {
-    if (showScene) setSceneMounted(true);
-  }, [showScene]);
+    if (!showScene || sceneMounted) return;
+    // Let the entrance fade finish. Cancel startup if the visitor switches views.
+    const timer = window.setTimeout(() => setSceneMounted(true), 450);
+    return () => window.clearTimeout(timer);
+  }, [showScene, sceneMounted]);
 
   const [isOffline, setIsOffline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? !navigator.onLine : false
@@ -156,7 +155,10 @@ const CityWorkspace: React.FC = () => {
       )}
 
       <main id="main-content" tabIndex={-1} className="relative h-full w-full outline-none">
-        {!webglFallbackReason && (sceneMounted || showScene) && (
+        {showScene && !sceneMounted && (
+          <img src="/entrance-preview.jpg" alt="" className="absolute inset-0 h-full w-full object-cover" />
+        )}
+        {!webglFallbackReason && sceneMounted && (
           <ErrorBoundary scope="city-canvas" onFallbackHome={() => navigate('/')}>
             <Suspense
               fallback={
@@ -182,8 +184,8 @@ const CityWorkspace: React.FC = () => {
         {discoverOpen && <DiscoverPanel />}
 
         <ErrorBoundary scope="route-view" onFallbackHome={() => navigate('/')}>
+          {route === '/' && listViewOpen && <AccessibleCityListView />}
           <Suspense fallback={null}>
-            {route === '/' && listViewOpen && <AccessibleCityListView />}
             {createWizardOpen && <BuildMemoryWizard />}
             {route === '/archive' && <MemoryArchivePage />}
             {route === '/my-memories' && <MyMemoriesPage />}
@@ -192,7 +194,7 @@ const CityWorkspace: React.FC = () => {
             {route === '/recap' && <AnnualRecapModal />}
             {treeListModalOpen && <TreeListViewModal />}
             {plotsModalOpen && <PlotsAndBridgesModal />}
-            <WorldCustomizerPanel />
+            {enteredCity && <WorldCustomizerPanel />}
             {isLegalRoute && <LegalAndTrustPages />}
           </Suspense>
         </ErrorBoundary>

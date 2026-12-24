@@ -11,6 +11,8 @@ export const EntranceSequence: React.FC = () => {
     retryLoadCity,
     enteredCity,
     enterCity,
+    setListViewOpen,
+    webglFallbackReason,
     themeMode,
     themePreference,
     setThemePreference,
@@ -24,7 +26,7 @@ export const EntranceSequence: React.FC = () => {
         <motion.div
           key="entrance-overlay"
           initial={{ opacity: 1 }}
-          exit={{ opacity: 0, transition: { duration: 1.0, ease: [0.22, 1, 0.36, 1] } }}
+          exit={{ opacity: 0, transition: { duration: 0.35, ease: [0.22, 1, 0.36, 1] } }}
           className="fixed inset-0 z-40 flex flex-col justify-between px-6 py-8 sm:px-12 sm:py-10"
           style={{
             background: isLight
@@ -32,6 +34,13 @@ export const EntranceSequence: React.FC = () => {
               : 'radial-gradient(circle at 50% 44%, rgba(10, 19, 32, 0.32) 0%, rgba(10, 19, 32, 0.72) 62%, rgba(10, 19, 32, 0.90) 100%)',
           }}
         >
+          <img
+            src="/entrance-preview.jpg"
+            alt=""
+            fetchPriority="high"
+            className="pointer-events-none absolute inset-0 -z-10 h-full w-full object-cover"
+            style={{ opacity: isLight ? 0.16 : 0.5 }}
+          />
           {/* Theme & Sound Toggles — No Navbar */}
           <div className="flex items-center justify-end gap-2.5">
             <div
@@ -158,6 +167,18 @@ export const EntranceSequence: React.FC = () => {
                       className="inline-block h-1.5 w-1.5 rounded-full bg-gold transition-transform duration-300 group-hover:scale-150"
                     />
                   </button>
+                  {!webglFallbackReason && (
+                    <button
+                      type="button"
+                      className="mx-auto mt-2 block px-4 py-3 text-sm text-cream/85 underline underline-offset-4"
+                      onClick={() => {
+                        setListViewOpen(true);
+                        enterCity();
+                      }}
+                    >
+                      Browse without 3D
+                    </button>
+                  )}
                 </div>
               </motion.div>
             )}

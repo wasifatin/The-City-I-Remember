@@ -1,5 +1,6 @@
 import { defineConfig, devices } from '@playwright/test';
 
+const port = Number(process.env.PLAYWRIGHT_PORT || 4173);
 const isCi = Boolean(process.env.CI);
 
 export default defineConfig({
@@ -10,7 +11,7 @@ export default defineConfig({
   workers: 1,
   reporter: isCi ? 'github' : 'list',
   use: {
-    baseURL: 'http://127.0.0.1:4173',
+    baseURL: `http://127.0.0.1:${port}`,
     trace: 'on-first-retry',
     ...(isCi ? {} : { channel: 'msedge' }),
   },
@@ -21,8 +22,8 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: 'npm run preview -- --host 127.0.0.1 --port 4173 --bypass-lock',
-    url: 'http://127.0.0.1:4173',
+    command: `npm run preview -- --host 127.0.0.1 --port ${port} --strictPort --bypass-lock`,
+    url: `http://127.0.0.1:${port}`,
     reuseExistingServer: !isCi,
     timeout: 30000,
   },

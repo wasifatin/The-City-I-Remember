@@ -635,27 +635,24 @@ export const CityCanvas: React.FC = () => {
       setAmbientStage(0);
       return undefined;
     }
-    let alive = true;
+    if (tabHidden || listViewOpen || authModalOpen || route !== '/' || ambientStage >= 3) return;
+    // Wait for sustained frame headroom before adding another batch of scenery.
+    let previous = performance.now();
+    let stableMs = 0;
     let rafId = 0;
-    let timerId = 0;
-    const scheduleStage = (nextStage: number, waitMs: number, thenNext?: () => void) => {
-      timerId = window.setTimeout(() => {
-        rafId = window.requestAnimationFrame(() => {
-          rafId = window.requestAnimationFrame(() => {
-            if (!alive) return;
-            setAmbientStage(nextStage);
-            thenNext?.();
-          });
-        });
-      }, waitMs);
+    const tick = (now: number) => {
+      const elapsed = now - previous;
+      previous = now;
+      stableMs = elapsed <= 55 ? stableMs + elapsed : 0;
+      if (stableMs >= [250, 500, 800][ambientStage]) {
+        setAmbientStage(ambientStage + 1);
+        return;
+      }
+      rafId = window.requestAnimationFrame(tick);
     };
-    scheduleStage(1, 140, () => scheduleStage(2, 260, () => scheduleStage(3, 320)));
-    return () => {
-      alive = false;
-      window.clearTimeout(timerId);
-      window.cancelAnimationFrame(rafId);
-    };
-  }, [enteredCity]);
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [enteredCity, tabHidden, listViewOpen, authModalOpen, route, ambientStage]);
 
   useEffect(() => {
     if (typeof document === 'undefined' || typeof window === 'undefined') return undefined;
@@ -1035,7 +1032,7 @@ export const CityCanvas: React.FC = () => {
             sceneTransforms={sceneTransforms}
           />
         ) : null}
-        {!user && ambientReady && <AnimalLife buildings={buildings} reducedMotion={reducedMotion} />}
+        {!user && hdrReady && !autoLowFpsDisabled && <AnimalLife buildings={buildings} reducedMotion={reducedMotion} />}
 
         {neonFx && (
           <>

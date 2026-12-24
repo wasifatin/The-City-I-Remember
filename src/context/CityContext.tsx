@@ -39,7 +39,9 @@ import {
   signOutSession,
   updateProfileDisplayName,
 } from '@/lib/api/authApi';
-import { deleteAllUserMemories, getUserWorldLayout, saveUserWorldLayout } from '@/lib/api/cityApi';
+import type { UserWorldLayoutData } from '@/config/expansionPlots';
+import { safeStorage } from '@/lib/safeStorage';
+import { useWorldPersistence } from '@/hooks/useWorldPersistence';
 import {
   cityQueryKeys,
   useCityBuildingsQuery,
@@ -517,16 +519,16 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const soundEnabled = musicState.isPlaying;
   const [themePreference, setThemePreferenceState] = useState<'dark' | 'light' | 'auto'>(() => {
     if (typeof window === 'undefined') return 'dark';
-    const savedPref = window.localStorage.getItem('city_theme_preference_v1');
+    const savedPref = safeStorage.getItem('city_theme_preference_v1');
     if (savedPref === 'light' || savedPref === 'dark' || savedPref === 'auto') return savedPref;
-    return window.localStorage.getItem('city_theme_mode') === 'light' ? 'light' : 'dark';
+    return safeStorage.getItem('city_theme_mode') === 'light' ? 'light' : 'dark';
   });
   const [themeMode, setThemeMode] = useState<'dark' | 'light'>(() => {
     if (typeof window === 'undefined') return 'dark';
-    const savedPref = window.localStorage.getItem('city_theme_preference_v1');
+    const savedPref = safeStorage.getItem('city_theme_preference_v1');
     if (savedPref === 'auto') return getLocalTimeTheme();
     if (savedPref === 'light' || savedPref === 'dark') return savedPref;
-    return window.localStorage.getItem('city_theme_mode') === 'light' ? 'light' : 'dark';
+    return safeStorage.getItem('city_theme_mode') === 'light' ? 'light' : 'dark';
   });
   const [cameraFlyRequest, setCameraFlyRequest] = useState<CameraFlyRequest | null>(null);
 
@@ -547,8 +549,8 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
     document.documentElement.classList.toggle('theme-light', isLight);
     document.documentElement.dataset.theme = themeMode;
     document.documentElement.dataset.themePreference = themePreference;
-    window.localStorage.setItem('city_theme_mode', themeMode);
-    window.localStorage.setItem('city_theme_preference_v1', themePreference);
+    safeStorage.setItem('city_theme_mode', themeMode);
+    safeStorage.setItem('city_theme_preference_v1', themePreference);
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
       metaTheme.setAttribute('content', isLight ? '#EEF3F7' : '#0A1320');
@@ -575,11 +577,11 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const [lightSwitchMode, setLightSwitchMode] = useState(false);
   const [elementLights, setElementLights] = useState<Record<string, boolean>>(() => {
-    if (typeof window === 'undefined' || typeof window.localStorage?.getItem !== 'function') {
+    if (typeof window === 'undefined' || typeof safeStorage?.getItem !== 'function') {
       return {};
     }
     try {
-      const raw = window.localStorage.getItem('city_element_lights_v1');
+      const raw = safeStorage.getItem('city_element_lights_v1');
       if (raw) {
         const parsed = JSON.parse(raw) as Record<string, boolean>;
         if (parsed && typeof parsed === 'object') return parsed;
@@ -591,8 +593,8 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
   });
 
   useEffect(() => {
-    if (typeof window !== 'undefined' && typeof window.localStorage?.setItem === 'function') {
-      window.localStorage.setItem('city_element_lights_v1', JSON.stringify(elementLights));
+    if (typeof window !== 'undefined' && typeof safeStorage?.setItem === 'function') {
+      safeStorage.setItem('city_element_lights_v1', JSON.stringify(elementLights));
     }
   }, [elementLights]);
 
@@ -665,15 +667,21 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
     {}
   );
   const [sceneTransforms, setSceneTransforms] = useState<Record<string, SceneItemTransform>>({});
-  const layoutScopeRef = useRef<string | null>(null);
-  const layoutHydratedRef = useRef(false);
+  const layout = useMemo(() => ({
+    starterPlot, customPlots, customBridges, worldElements, buildingPositions, sceneTransforms,
+  }), [starterPlot, customPlots, customBridges, worldElements, buildingPositions, sceneTransforms]);
 
-  useEffect(() => {
-    const scope = user?.id ?? 'guest';
-    layoutScopeRef.current = scope;
-    layoutHydratedRef.current = false;
+  const applyLayout = useCallback((data: UserWorldLayoutData) => {
+    setStarterPlot(data.starterPlot ?? DEFAULT_PERSONAL_STARTER_PLOT);
+    setCustomPlots(data.customPlots);
+    setCustomBridges(data.customBridges);
+    setWorldElements(data.worldElements);
+    setBuildingPositions(data.buildingPositions);
+    setSceneTransforms(data.sceneTransforms ?? {});
+    setSelectedWorldItem(null);
+  }, []);
 
-    const layoutKey = `city_custom_layout_v3:${scope}`;
+  const readLayout = useCallback((scope: string, layoutKey: string) => {
     const legacyPlotsKey = `city_custom_plots_v2:${scope}`;
     const legacyBridgesKey = `city_custom_bridges_v2:${scope}`;
     let initialStarter: CustomPlot = { ...DEFAULT_PERSONAL_STARTER_PLOT };
@@ -683,9 +691,9 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let initialBldPos: Record<string, { x: number; z: number }> = {};
     let initialSceneTf: Record<string, SceneItemTransform> = {};
 
-    if (typeof window !== 'undefined' && typeof window.localStorage?.getItem === 'function') {
+    if (typeof window !== 'undefined' && typeof safeStorage?.getItem === 'function') {
       try {
-        const rawV3 = window.localStorage.getItem(layoutKey);
+        const rawV3 = safeStorage.getItem(layoutKey);
         if (rawV3) {
           const parsed = JSON.parse(rawV3) as {
             starterPlot?: CustomPlot;
@@ -706,8 +714,8 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
             initialSceneTf = parsed.sceneTransforms;
           }
         } else {
-          const rp = window.localStorage.getItem(legacyPlotsKey);
-          const rb = window.localStorage.getItem(legacyBridgesKey);
+          const rp = safeStorage.getItem(legacyPlotsKey);
+          const rb = safeStorage.getItem(legacyBridgesKey);
           if (rp) initialPlots = JSON.parse(rp) as CustomPlot[];
           if (rb) initialBridges = JSON.parse(rb) as PlotBridgeSpec[];
         }
@@ -715,70 +723,13 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
         // Ignore corrupted layout JSON
       }
     }
-    setStarterPlot(initialStarter);
-    setCustomPlots(initialPlots);
-    setCustomBridges(initialBridges);
-    setWorldElements(initialElements);
-    setBuildingPositions(initialBldPos);
-    setSceneTransforms(initialSceneTf);
-    setSelectedWorldItem(null);
-
-    if (!user?.id || !isSupabaseConfigured) {
-      layoutHydratedRef.current = true;
-      return;
-    }
-
-    let cancelled = false;
-    getUserWorldLayout(user.id)
-      .then((cloud) => {
-        if (cancelled || layoutScopeRef.current !== scope) return;
-        if (cloud) {
-          if (cloud.starterPlot) setStarterPlot(cloud.starterPlot);
-          setCustomPlots(cloud.customPlots);
-          setCustomBridges(cloud.customBridges);
-          setWorldElements(cloud.worldElements);
-          setBuildingPositions(cloud.buildingPositions);
-          if (cloud.sceneTransforms) setSceneTransforms(cloud.sceneTransforms);
-        }
-      })
-      .finally(() => {
-        if (!cancelled && layoutScopeRef.current === scope) {
-          layoutHydratedRef.current = true;
-        }
-      });
-
-    return () => {
-      cancelled = true;
+    return {
+      starterPlot: initialStarter, customPlots: initialPlots, customBridges: initialBridges,
+      worldElements: initialElements, buildingPositions: initialBldPos, sceneTransforms: initialSceneTf,
     };
-  }, [user?.id]);
+  }, []);
 
-  useEffect(() => {
-    if (!layoutHydratedRef.current) return;
-    const scope = layoutScopeRef.current;
-    if (!scope) return;
-    const payload = {
-      starterPlot,
-      customPlots,
-      customBridges,
-      worldElements,
-      buildingPositions,
-      sceneTransforms,
-    };
-    if (typeof window !== 'undefined' && typeof window.localStorage?.setItem === 'function') {
-      window.localStorage.setItem(`city_custom_layout_v3:${scope}`, JSON.stringify(payload));
-    }
-    if (user?.id && scope === user.id && isSupabaseConfigured) {
-      void saveUserWorldLayout(user.id, payload).catch(() => undefined);
-    }
-  }, [
-    starterPlot,
-    customPlots,
-    customBridges,
-    worldElements,
-    buildingPositions,
-    sceneTransforms,
-    user?.id,
-  ]);
+  const { resetLayout, notice } = useWorldPersistence(user?.id, layout, readLayout, applyLayout);
 
   const renameStarterPlot = useCallback(
     (
@@ -1064,23 +1015,6 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
         ...DEFAULT_PERSONAL_STARTER_PLOT,
         createdAt: new Date().toISOString(),
       };
-      setStarterPlot(resetStarter);
-      setCustomPlots([]);
-      setCustomBridges([]);
-      setWorldElements([]);
-      setBuildingPositions({});
-      setSceneTransforms({});
-      setSelectedWorldItem(null);
-      setSelectedMemoryId(null);
-      setJustBuiltMemoryId(null);
-
-      if (options.includeMemories && user?.id) {
-        await deleteAllUserMemories(user.id);
-        queryClient.setQueryData(cityQueryKeys.buildings(user.id), []);
-        await queryClient.invalidateQueries({ queryKey: ['city'] });
-      }
-
-      const scope = user?.id ?? 'guest';
       const emptyPayload = {
         starterPlot: resetStarter,
         customPlots: [],
@@ -1089,13 +1023,13 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
         buildingPositions: {},
         sceneTransforms: {},
       };
-      if (typeof window !== 'undefined' && typeof window.localStorage?.setItem === 'function') {
-        window.localStorage.setItem(`city_custom_layout_v3:${scope}`, JSON.stringify(emptyPayload));
+      await resetLayout(emptyPayload, options.includeMemories);
+      setSelectedMemoryId(null);
+      setJustBuiltMemoryId(null);
+      if (options.includeMemories && user?.id) {
+        queryClient.setQueryData(cityQueryKeys.buildings(user.id), []);
+        await queryClient.invalidateQueries({ queryKey: ['city'] });
       }
-      if (user?.id && isSupabaseConfigured) {
-        await saveUserWorldLayout(user.id, emptyPayload).catch(() => undefined);
-      }
-
       setCameraFlyRequest({
         target: [0, 0, 0],
         zoom: 22,
@@ -1103,7 +1037,7 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
         nonce: Date.now() + Math.random(),
       });
     },
-    [user?.id, queryClient]
+    [user?.id, queryClient, resetLayout]
   );
 
   const canvasWrapperRef = useRef<HTMLDivElement | null>(null);
@@ -1171,7 +1105,7 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       if (
         typeof window !== 'undefined' &&
-        window.localStorage?.getItem(`city_onboarding_done_v1:${user.id}`) === '1' &&
+        safeStorage?.getItem(`city_onboarding_done_v1:${user.id}`) === '1' &&
         buildings.length > 0
       ) {
         return false;
@@ -1193,8 +1127,8 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!user?.id) return;
     setOnboardingDismissedForUser(user.id);
     try {
-      if (typeof window !== 'undefined' && typeof window.localStorage?.setItem === 'function') {
-        window.localStorage.setItem(`city_onboarding_done_v1:${user.id}`, '1');
+      if (typeof window !== 'undefined' && typeof safeStorage?.setItem === 'function') {
+        safeStorage.setItem(`city_onboarding_done_v1:${user.id}`, '1');
       }
     } catch {
       // Ignore storage error
@@ -2190,7 +2124,7 @@ export const CityProvider: React.FC<{ children: React.ReactNode }> = ({ children
     focusCanvas,
   };
 
-  return <CityContext.Provider value={value}>{children}</CityContext.Provider>;
+  return <CityContext.Provider value={value}>{children}{notice}</CityContext.Provider>;
 };
 
 export function useCity(): CityContextValue {

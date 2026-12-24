@@ -21,11 +21,11 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
+          if (/[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) return 'react';
           if (/[\\/]node_modules[\\/](three-stdlib|troika-[^\\/]+|@use-gesture)[\\/]/.test(id)) {
             return 'three-extras';
           }
           if (/[\\/]node_modules[\\/]three[\\/]/.test(id)) return 'three-core';
-          if (/[\\/]node_modules[\\/]@react-three[\\/]/.test(id)) return 'r3f';
           if (/[\\/]node_modules[\\/](gsap|framer-motion)[\\/]/.test(id)) return 'motion';
           if (/[\\/]node_modules[\\/]@supabase[\\/]/.test(id)) return 'supabase';
           return undefined;

@@ -109,7 +109,7 @@ export function writeLocalUserData(data: LocalUserData) {
   try {
     window.localStorage.setItem(LOCAL_PHASE3_STORE_KEY, JSON.stringify(data));
   } catch {
-    // Ignore storage quota exceptions
+    throw new Error('Unable to save memories. Check browser storage and free space.')
   }
 }
 
@@ -326,17 +326,20 @@ export async function getCityBuildings(currentUserId?: string | null): Promise<C
     .filter((b) => (b.status ?? 'approved') === 'approved');
 }
 
-export async function getUserWorldLayout(userId: string): Promise<UserWorldLayoutData | null> {
+export async function getUserWorldLayout(userId: string): Promise<(UserWorldLayoutData & { version: string }) | null> {
   if (!isSupabaseConfigured || !supabase) return null;
   const { data, error } = await supabase
     .from('user_world_layouts')
-    .select('starter_plot, custom_plots, custom_bridges, world_elements, building_positions')
+    .select('starter_plot, custom_plots, custom_bridges, world_elements, building_positions, scene_transforms, updated_at')
     .eq('user_id', userId)
     .maybeSingle();
-  if (error || !data) return null;
+  if (error) throw new Error(error.message);
+  if (!data) return null;
   const sp = data.starter_plot;
   const bp = data.building_positions;
   return {
+    version: data.updated_at,
+    sceneTransforms: data.scene_transforms ?? undefined,
     starterPlot:
       sp && typeof sp === 'object' && !Array.isArray(sp) ? (sp as CustomPlot) : null,
     customPlots: Array.isArray(data.custom_plots) ? (data.custom_plots as CustomPlot[]) : [],
@@ -355,18 +358,27 @@ export async function getUserWorldLayout(userId: string): Promise<UserWorldLayou
 
 export async function saveUserWorldLayout(
   userId: string,
-  layout: UserWorldLayoutData
-): Promise<void> {
+  layout: UserWorldLayoutData,
+  expectedVersion: string | null = null,
+  clearMemories = false
+) {
   if (!isSupabaseConfigured || !supabase) return;
-  await supabase.from('user_world_layouts').upsert({
-    user_id: userId,
-    starter_plot: layout.starterPlot ?? null,
-    custom_plots: layout.customPlots,
-    custom_bridges: layout.customBridges,
-    world_elements: layout.worldElements,
-    building_positions: layout.buildingPositions,
-    updated_at: new Date().toISOString(),
+  const { data, error } = await supabase.rpc('commit_world_layout', {
+    account_id: userId, expected_version: expectedVersion,
+    layout_data: layout, clear_memories: clearMemories,
   });
+  if (error || !data?.version) throw new Error(error?.message || 'Layout save failed');
+  const paths = (data.paths ?? []).filter(Boolean) as string[];
+  let cleanupFailed = false;
+  if (paths.length) {
+    try {
+      const result = await supabase.storage.from('memory-media').remove(paths);
+      cleanupFailed = Boolean(result.error);
+    } catch {
+      cleanupFailed = true;
+    }
+  }
+  return { version: String(data.version), cleanupFailed };
 }
 
 export async function deleteAllUserMemories(userId: string): Promise<void> {

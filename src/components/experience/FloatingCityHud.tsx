@@ -88,6 +88,7 @@ export const FloatingCityHud: React.FC = () => {
     setDiscoverOpen,
     listViewOpen,
     setListViewOpen,
+    webglFallbackReason,
     risingBuilding,
     selectedMemoryId,
     setTreeListModalOpen,
@@ -296,7 +297,7 @@ export const FloatingCityHud: React.FC = () => {
 
       {route === '/' && !listViewOpen && <LayersControl compact />}
 
-      {route === '/' && (
+      {route === '/' && !webglFallbackReason && (
         <button
           type="button"
           onClick={() => setListViewOpen(!listViewOpen)}

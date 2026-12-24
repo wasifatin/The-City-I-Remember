@@ -75,6 +75,7 @@ export const WorldCustomizerPanel: React.FC = () => {
   const [storageOpen, setStorageOpen] = useState(false);
   const [copiedJson, setCopiedJson] = useState(false);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [resetError, setResetError] = useState('');
   const [clearing, setClearing] = useState(false);
 
   const anchors = useMemo(
@@ -137,8 +138,11 @@ export const WorldCustomizerPanel: React.FC = () => {
   const handleClear = async (includeMemories: boolean) => {
     setClearing(true);
     try {
+      setResetError('');
       await clearWholePlot({ includeMemories });
       setConfirmClearOpen(false);
+    } catch (error) {
+      setResetError(error instanceof Error ? error.message : 'Reset failed. Please retry.');
     } finally {
       setClearing(false);
     }
@@ -663,6 +667,7 @@ export const WorldCustomizerPanel: React.FC = () => {
 
         {/* Clear Whole Plot / Restart From Beginning */}
         <div className="border-t border-gold/20 px-4 py-3 space-y-2">
+          {confirmClearOpen && resetError && <p role="alert">{resetError}</p>}
           {!confirmClearOpen ? (
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] text-muted-blue">

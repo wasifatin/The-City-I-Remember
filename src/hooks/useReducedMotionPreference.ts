@@ -46,10 +46,12 @@ export function useReducedMotionPreference(): boolean {
       if (typeof detail === 'boolean') setReduced(detail);
     };
 
-    mq?.addEventListener('change', onMqChange);
+    if (mq?.addEventListener) mq.addEventListener('change', onMqChange);
+    else mq?.addListener?.(onMqChange);
     window.addEventListener('city-reduce-motion-change', onCustomChange);
     return () => {
-      mq?.removeEventListener('change', onMqChange);
+      if (mq?.removeEventListener) mq.removeEventListener('change', onMqChange);
+      else mq?.removeListener?.(onMqChange);
       window.removeEventListener('city-reduce-motion-change', onCustomChange);
     };
   }, [reduced]);

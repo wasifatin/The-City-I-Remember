@@ -94,6 +94,12 @@ const CityWorkspace: React.FC = () => {
     plotsModalOpen,
   } = useCity();
 
+  const showScene = route === '/' && !listViewOpen && !webglFallbackReason;
+  const [sceneMounted, setSceneMounted] = useState(showScene);
+  useEffect(() => {
+    if (showScene) setSceneMounted(true);
+  }, [showScene]);
+
   const [isOffline, setIsOffline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? !navigator.onLine : false
   );
@@ -150,7 +156,7 @@ const CityWorkspace: React.FC = () => {
       )}
 
       <main id="main-content" tabIndex={-1} className="relative h-full w-full outline-none">
-        {!webglFallbackReason && (
+        {!webglFallbackReason && (sceneMounted || showScene) && (
           <ErrorBoundary scope="city-canvas" onFallbackHome={() => navigate('/')}>
             <Suspense
               fallback={

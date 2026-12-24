@@ -180,13 +180,33 @@ export function findNextFreeBuildingSlot(
     }
   }
 
-  // Defined overflow rings outside the main district peninsula
-  for (let i = 0; i < 72; i += 1) {
+  // Index nearby buildings once instead of scanning the whole city for each ring slot.
+  const buckets = new Map<number, typeof existingBuildings>();
+  const cellId = (x: number, z: number) => Math.floor(x / 6) * 65536 + Math.floor(z / 6);
+  for (const building of existingBuildings) {
+    const cell = cellId(building.posX, building.posZ);
+    const bucket = buckets.get(cell);
+    if (bucket) bucket.push(building);
+    else buckets.set(cell, [building]);
+  }
+  const blocked = (x: number, z: number) => {
+    const lastX = Math.floor((x + 2.85) / 6);
+    const lastZ = Math.floor((z + 2.85) / 6);
+    for (let cx = Math.floor((x - 2.85) / 6); cx <= lastX; cx++) {
+      for (let cz = Math.floor((z - 2.85) / 6); cz <= lastZ; cz++) {
+        const bucket = buckets.get(cx * 65536 + cz);
+        if (bucket && hasCollisionFast(bucket, x, z, 2.85)) return true;
+      }
+    }
+    return false;
+  };
+  // Continue outward when the first three rings fill instead of stacking buildings.
+  for (let i = 0; ; i += 1) {
     const ring = footprint.radius + 1.2 + Math.floor(i / 24) * 2.8;
     const angle = (((seed % 360) + i * 15) * Math.PI) / 180;
-    const posX = Number((footprint.centerX + Math.cos(angle) * ring).toFixed(2));
-    const posZ = Number((footprint.centerZ + Math.sin(angle) * ring).toFixed(2));
-    if (!hasCollisionFast(existingBuildings, posX, posZ, 2.85)) {
+    const posX = Math.round((footprint.centerX + Math.cos(angle) * ring) * 100) / 100;
+    const posZ = Math.round((footprint.centerZ + Math.sin(angle) * ring) * 100) / 100;
+    if (!blocked(posX, posZ)) {
       return {
         posX,
         posZ,
@@ -195,13 +215,6 @@ export function findNextFreeBuildingSlot(
       };
     }
   }
-
-  return {
-    posX: Number((footprint.centerX + footprint.radius + 2.4).toFixed(2)),
-    posZ: Number((footprint.centerZ + 2.4).toFixed(2)),
-    rotationY: 0,
-    scale: 1,
-  };
 }
 
 /**

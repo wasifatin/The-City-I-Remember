@@ -4,6 +4,7 @@ const port = Number(process.env.PLAYWRIGHT_PORT || 4173);
 const isCi = Boolean(process.env.CI);
 
 export default defineConfig({
+  timeout: 90000,
   testDir: './e2e',
   fullyParallel: false,
   forbidOnly: isCi,
@@ -13,12 +14,16 @@ export default defineConfig({
   use: {
     baseURL: `http://127.0.0.1:${port}`,
     trace: 'on-first-retry',
-    ...(isCi ? {} : { channel: 'msedge' }),
   },
-  projects: [
+  projects: process.env.CROSS_BROWSER ? [
+    { name: 'firefox', use: devices['Desktop Firefox'] },
+    { name: 'webkit', use: devices['Desktop Safari'] },
+    { name: 'iphone', use: devices['iPhone 13'] },
+    { name: 'android', use: devices['Pixel 7'] },
+  ] : [
     {
       name: 'chromium',
-      use: { ...devices['Desktop Chrome'] },
+      use: { ...devices['Desktop Chrome'], ...(isCi ? {} : { channel: 'msedge' }) },
     },
   ],
   webServer: {

@@ -183,7 +183,7 @@ const CityWorkspace: React.FC = () => {
 
         <ErrorBoundary scope="route-view" onFallbackHome={() => navigate('/')}>
           <Suspense fallback={null}>
-            {listViewOpen && <AccessibleCityListView />}
+            {route === '/' && listViewOpen && <AccessibleCityListView />}
             {createWizardOpen && <BuildMemoryWizard />}
             {route === '/archive' && <MemoryArchivePage />}
             {route === '/my-memories' && <MyMemoriesPage />}

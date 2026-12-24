@@ -72,7 +72,7 @@ function initialTierState(): QualityTierState {
   let tier: QualityTier;
   let profile: PerformanceProfileId = perf.detectedProfile;
 
-  if (saved === 'realistic') {
+  if (saved === 'realistic' && detectCapability() && perf.detectedProfile !== 'fallback') {
     tier = 'realistic';
     profile = 'high';
     performanceProfile.setProfile('high', { autoDowngraded: false });

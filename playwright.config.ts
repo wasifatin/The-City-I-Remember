@@ -20,6 +20,7 @@ export default defineConfig({
     { name: 'webkit', use: devices['Desktop Safari'] },
     { name: 'iphone', use: devices['iPhone 13'] },
     { name: 'android', use: devices['Pixel 7'] },
+    ...(!isCi && process.platform === 'win32' ? [{ name: 'android-edge', use: { ...devices['Pixel 7'], channel: 'msedge' } }] : []),
   ] : [
     {
       name: 'chromium',

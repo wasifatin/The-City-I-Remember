@@ -292,7 +292,7 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
         const isActive = activeDistrictId === district.id;
         const districtLightBudget = Math.max(0, maxPointLights - 2);
         const showDistrictLight =
-          isActive || distIdx < districtLightBudget;
+          (isActive && maxPointLights > 2) || distIdx < districtLightBudget;
 
         return (
           <group key={district.id} position={[fp.centerX, 0, fp.centerZ]}>
@@ -330,7 +330,7 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
               }}
             >
               <cylinderGeometry args={[fp.radius, fp.radius + 0.16, 0.14, 24]} />
-              {!pbrCobbleMat && (
+              {maxPointLights <= 3 ? <meshLambertMaterial color={isLight ? '#c4cdd5' : '#8594a2'} map={textures?.cobbleMap ?? null} /> : !pbrCobbleMat && (
                 <meshStandardMaterial
                   map={textures?.cobbleMap ?? null}
                   color={
@@ -1027,7 +1027,7 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
             }
           />
         </group>
-        {!isLight && maxPointLights >= 1 && (
+        {!isLight && maxPointLights > 2 && (
           <pointLight position={[0, 2.35, 1.4]} color="#FFE5B8" intensity={1.8} distance={7} decay={2} />
         )}
       </group>
@@ -1171,12 +1171,12 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
             onSelectMemory={onSelectMemory}
           />
 
-          <BicycleRiders
+          {perf.spec.assetDetailLevel === 'full' && <BicycleRiders
             buildings={buildings}
             customBridges={customBridges}
             reducedMotion={reducedMotion}
             onSelectMemory={onSelectMemory}
-          />
+          />}
         </>
       )}
     </group>

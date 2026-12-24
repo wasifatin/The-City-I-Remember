@@ -1,3 +1,4 @@
+import { usePerformanceProfile } from '@/lib/performanceProfile';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import { CityHtml as Html } from '@/components/city/CityHtml';
@@ -53,6 +54,7 @@ export const MemoryTreeGrove: React.FC<MemoryTreeGroveProps> = ({
   onStopWalk,
   onSelectMemory,
 }) => {
+  const decorativeLights = usePerformanceProfile().spec.maxPointLights > 3;
   const isLight = themeMode === 'light';
   const groveFp = DISTRICT_FOOTPRINTS.grove;
   const texLease = useMemo(() => acquireSharedCityTextureSet(), []);
@@ -421,7 +423,7 @@ export const MemoryTreeGrove: React.FC<MemoryTreeGroveProps> = ({
           })}
         </group>
 
-        <pointLight
+        <pointLight visible={decorativeLights}
           position={[0, 2.8, 0]}
           color="#D6B574"
           intensity={themeMode === 'light' ? 0.7 : 2.1}

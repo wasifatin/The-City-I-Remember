@@ -1,3 +1,4 @@
+import { usePerformanceProfile } from '@/lib/performanceProfile';
 import React from 'react';
 import { CityHtml as Html } from '@/components/city/CityHtml';
 import type { ThreeEvent } from '@react-three/fiber';
@@ -169,6 +170,7 @@ export const UnfinishedAndLandmarksLayer: React.FC<LayerProps> = ({
   onHover,
 }) => {
   const isLight = themeMode === 'light';
+  const decorativeLights = usePerformanceProfile().spec.maxPointLights > 3;
   const unfinished = buildings.filter((b) => b.kind === 'unfinished');
 
   return (
@@ -212,7 +214,7 @@ export const UnfinishedAndLandmarksLayer: React.FC<LayerProps> = ({
               emissiveIntensity={isLight ? 0.65 : 2.1}
             />
           </mesh>
-          <pointLight
+          <pointLight visible={decorativeLights}
             position={[0, 2.9, 0]}
             color="#F7D88A"
             intensity={isLight ? 0.65 : 2.2}

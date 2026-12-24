@@ -345,7 +345,7 @@ const ProceduralFallbackGate: React.FC<{
   children: React.ReactNode;
 }> = ({ fallback, children }) => {
   const perf = usePerformanceProfile();
-  if (perf.spec.assetDetailLevel === 'procedural') {
+  if (perf.spec.assetDetailLevel !== 'full') {
     return <>{fallback}</>;
   }
   return (
@@ -498,11 +498,9 @@ export const UploadedCitizenModel: React.FC<{
   reducedMotion?: boolean;
   fallback: React.ReactNode;
 }> = ({ fallback, ...rest }) => (
-  <AssetErrorBoundary fallback={fallback}>
-    <Suspense fallback={fallback}>
-      <CitizenModelInner {...rest} />
-    </Suspense>
-  </AssetErrorBoundary>
+  <ProceduralFallbackGate fallback={fallback}>
+    <CitizenModelInner {...rest} />
+  </ProceduralFallbackGate>
 );
 
 // ---------------------------------------------------------------------------
@@ -652,11 +650,9 @@ export const UploadedCatModel: React.FC<{
   reducedMotion: boolean;
   fallback: React.ReactNode;
 }> = ({ fallback, ...rest }) => (
-  <AssetErrorBoundary fallback={fallback}>
-    <Suspense fallback={fallback}>
-      <CatModelInner {...rest} />
-    </Suspense>
-  </AssetErrorBoundary>
+  <ProceduralFallbackGate fallback={fallback}>
+    <CatModelInner {...rest} />
+  </ProceduralFallbackGate>
 );
 
 // ---------------------------------------------------------------------------
@@ -722,11 +718,9 @@ export const UploadedPigeonModel: React.FC<{
   reducedMotion: boolean;
   fallback: React.ReactNode;
 }> = ({ fallback, ...rest }) => (
-  <AssetErrorBoundary fallback={fallback}>
-    <Suspense fallback={fallback}>
-      <PigeonModelInner {...rest} />
-    </Suspense>
-  </AssetErrorBoundary>
+  <ProceduralFallbackGate fallback={fallback}>
+    <PigeonModelInner {...rest} />
+  </ProceduralFallbackGate>
 );
 
 // ---------------------------------------------------------------------------
@@ -794,11 +788,9 @@ export const UploadedCowModel: React.FC<{
   reducedMotion: boolean;
   fallback: React.ReactNode;
 }> = ({ fallback, ...rest }) => (
-  <AssetErrorBoundary fallback={fallback}>
-    <Suspense fallback={fallback}>
-      <CowModelInner {...rest} />
-    </Suspense>
-  </AssetErrorBoundary>
+  <ProceduralFallbackGate fallback={fallback}>
+    <CowModelInner {...rest} />
+  </ProceduralFallbackGate>
 );
 
 // ---------------------------------------------------------------------------
@@ -883,11 +875,9 @@ export const UploadedBoyCyclistModel: React.FC<{
   actorIndex: number;
   fallback: React.ReactNode;
 }> = ({ fallback, ...rest }) => (
-  <AssetErrorBoundary fallback={fallback}>
-    <Suspense fallback={fallback}>
-      <BoyCyclistInner {...rest} />
-    </Suspense>
-  </AssetErrorBoundary>
+  <ProceduralFallbackGate fallback={fallback}>
+    <BoyCyclistInner {...rest} />
+  </ProceduralFallbackGate>
 );
 
 // ---------------------------------------------------------------------------
@@ -1005,11 +995,9 @@ export const UploadedDogModel: React.FC<{
   reducedMotion: boolean;
   fallback: React.ReactNode;
 }> = ({ fallback, ...rest }) => (
-  <AssetErrorBoundary fallback={fallback}>
-    <Suspense fallback={fallback}>
-      <DogModelInner {...rest} />
-    </Suspense>
-  </AssetErrorBoundary>
+  <ProceduralFallbackGate fallback={fallback}>
+    <DogModelInner {...rest} />
+  </ProceduralFallbackGate>
 );
 
 // ---------------------------------------------------------------------------
@@ -1079,11 +1067,9 @@ export const UploadedGoatModel: React.FC<{
   reducedMotion: boolean;
   fallback: React.ReactNode;
 }> = ({ fallback, ...rest }) => (
-  <AssetErrorBoundary fallback={fallback}>
-    <Suspense fallback={fallback}>
-      <GoatModelInner {...rest} />
-    </Suspense>
-  </AssetErrorBoundary>
+  <ProceduralFallbackGate fallback={fallback}>
+    <GoatModelInner {...rest} />
+  </ProceduralFallbackGate>
 );
 
 // ---------------------------------------------------------------------------
@@ -1144,11 +1130,9 @@ export const UploadedChildModel: React.FC<{
   reducedMotion?: boolean;
   fallback: React.ReactNode;
 }> = ({ fallback, ...rest }) => (
-  <AssetErrorBoundary fallback={fallback}>
-    <Suspense fallback={fallback}>
-      <ChildModelInner {...rest} />
-    </Suspense>
-  </AssetErrorBoundary>
+  <ProceduralFallbackGate fallback={fallback}>
+    <ChildModelInner {...rest} />
+  </ProceduralFallbackGate>
 );
 
 // ---------------------------------------------------------------------------
@@ -1296,11 +1280,9 @@ const StatueDreamInner: React.FC = () => {
 };
 
 export const UploadedStatueModel: React.FC<{ fallback: React.ReactNode }> = ({ fallback }) => (
-  <AssetErrorBoundary fallback={fallback}>
-    <Suspense fallback={fallback}>
-      <StatueDreamInner />
-    </Suspense>
-  </AssetErrorBoundary>
+  <ProceduralFallbackGate fallback={fallback}>
+    <StatueDreamInner />
+  </ProceduralFallbackGate>
 );
 
 // ---------------------------------------------------------------------------
@@ -1358,11 +1340,9 @@ export const UploadedShaheedMinarModel: React.FC<{
   scale?: number;
   fallback: React.ReactNode;
 }> = ({ fallback, ...rest }) => (
-  <AssetErrorBoundary fallback={fallback}>
-    <Suspense fallback={fallback}>
-      <ShaheedMinarInner {...rest} />
-    </Suspense>
-  </AssetErrorBoundary>
+  <ProceduralFallbackGate fallback={fallback}>
+    <ShaheedMinarInner {...rest} />
+  </ProceduralFallbackGate>
 );
 
 // ---------------------------------------------------------------------------
@@ -1415,11 +1395,9 @@ export const UploadedStationModel: React.FC<{ isLight: boolean; fallback: React.
   isLight,
   fallback,
 }) => (
-  <AssetErrorBoundary fallback={fallback}>
-    <Suspense fallback={fallback}>
-      <StationModelInner isLight={isLight} />
-    </Suspense>
-  </AssetErrorBoundary>
+  <ProceduralFallbackGate fallback={fallback}>
+    <StationModelInner isLight={isLight} />
+  </ProceduralFallbackGate>
 );
 
 const StationBatchInner: React.FC<{
@@ -1677,11 +1655,9 @@ export const UploadedRailTrackBatch: React.FC<{
   segments: RailTrackSegmentPlacement[];
   fallback: React.ReactNode;
 }> = ({ fallback, ...rest }) => (
-  <AssetErrorBoundary fallback={fallback}>
-    <Suspense fallback={fallback}>
-      <RailTrackBatchInner {...rest} />
-    </Suspense>
-  </AssetErrorBoundary>
+  <ProceduralFallbackGate fallback={fallback}>
+    <RailTrackBatchInner {...rest} />
+  </ProceduralFallbackGate>
 );
 
 // ---------------------------------------------------------------------------
@@ -1759,11 +1735,9 @@ export const UploadedTrainCarModel: React.FC<{
   isLight: boolean;
   fallback: React.ReactNode;
 }> = ({ fallback, ...rest }) => (
-  <AssetErrorBoundary fallback={fallback}>
-    <Suspense fallback={fallback}>
-      <TrainCarInner {...rest} />
-    </Suspense>
-  </AssetErrorBoundary>
+  <ProceduralFallbackGate fallback={fallback}>
+    <TrainCarInner {...rest} />
+  </ProceduralFallbackGate>
 );
 
 // ---------------------------------------------------------------------------
@@ -2043,11 +2017,9 @@ export const UploadedShopModel: React.FC<{
   isLight: boolean;
   fallback: React.ReactNode;
 }> = ({ fallback, ...rest }) => (
-  <AssetErrorBoundary fallback={fallback}>
-    <Suspense fallback={fallback}>
-      <ShopModelInner {...rest} />
-    </Suspense>
-  </AssetErrorBoundary>
+  <ProceduralFallbackGate fallback={fallback}>
+    <ShopModelInner {...rest} />
+  </ProceduralFallbackGate>
 );
 
 // ---------------------------------------------------------------------------
@@ -2115,11 +2087,9 @@ export const UploadedPalmTreeModel: React.FC<{
   calmMode?: boolean;
   fallback: React.ReactNode;
 }> = ({ fallback, ...rest }) => (
-  <AssetErrorBoundary fallback={fallback}>
-    <Suspense fallback={fallback}>
-      <PalmTreeInner {...rest} />
-    </Suspense>
-  </AssetErrorBoundary>
+  <ProceduralFallbackGate fallback={fallback}>
+    <PalmTreeInner {...rest} />
+  </ProceduralFallbackGate>
 );
 
 // ---------------------------------------------------------------------------

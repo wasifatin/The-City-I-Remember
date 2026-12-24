@@ -212,6 +212,27 @@ export const LivingWaterfallFountain: React.FC<{
   });
 
   const travertineColor = isLight ? '#B69A7E' : '#8A6F56';
+  if (perf.activeProfile === 'fallback' && perf.currentDpr < 0.6) {
+    return (
+      <group position={position} scale={scale} onClick={event => {
+        event.stopPropagation();
+        onSelectMemory?.(memoryId);
+      }}>
+        <mesh position={[0, 0.14, 0]}>
+          <cylinderGeometry args={[1.25, 1.32, 0.28, 14]} />
+          <meshLambertMaterial color={travertineColor} />
+        </mesh>
+        <mesh position={[0, 0.29, 0]}>
+          <cylinderGeometry args={[1.1, 1.1, 0.04, 14]} />
+          <meshBasicMaterial color="#5499b0" />
+        </mesh>
+        <mesh position={[0, 0.81, 0]}>
+          <cylinderGeometry args={[0.3, 0.14, 1.02, 10]} />
+          <meshLambertMaterial color={travertineColor} />
+        </mesh>
+      </group>
+    );
+  }
 
   return (
     <group position={position} scale={scale}>
@@ -480,6 +501,43 @@ const SingleLantern3D: React.FC<{
   );
 };
 
+// Share geometry and materials across the whole waterfront on limited GPUs.
+function SceneryBatch({ items, shape, onPick }: {
+  items: { x: number; y: number; z: number; scale: number; color: string }[];
+  shape: 'pole' | 'lamp' | 'trunk' | 'crown';
+  onPick: (index: number) => void;
+}) {
+  const mesh = useRef<THREE.InstancedMesh>(null);
+  React.useLayoutEffect(() => {
+    const batch = mesh.current;
+    if (!batch) return;
+    const matrix = new THREE.Matrix4();
+    const color = new THREE.Color();
+    items.forEach(({ x, y, z, scale, color: tint }, index) => {
+      batch.setMatrixAt(index, matrix.makeScale(scale, scale, scale).setPosition(x, y, z));
+      batch.setColorAt(index, color.set(tint));
+    });
+    batch.instanceMatrix.needsUpdate = true;
+    if (batch.instanceColor) batch.instanceColor.needsUpdate = true;
+    batch.computeBoundingSphere();
+  }, [items]);
+  if (!items.length) return null;
+  return (
+    <instancedMesh ref={mesh} args={[undefined, undefined, items.length]}
+      onClick={event => {
+        if (event.instanceId === undefined || event.delta > 6) return;
+        event.stopPropagation();
+        onPick(event.instanceId);
+      }}>
+      {shape === 'pole' && <cylinderGeometry args={[0.045, 0.085, 1.8, 5]} />}
+      {shape === 'lamp' && <octahedronGeometry args={[0.27]} />}
+      {shape === 'trunk' && <cylinderGeometry args={[0.09, 0.15, 1.1, 5]} />}
+      {shape === 'crown' && <dodecahedronGeometry args={[0.74]} />}
+      {shape === 'lamp' ? <meshBasicMaterial /> : <meshLambertMaterial flatShading />}
+    </instancedMesh>
+  );
+}
+
 export const InteractiveStreetLanterns: React.FC<{
   lanterns: StreetLanternSpec[];
   elementLights: Record<string, boolean>;
@@ -515,6 +573,23 @@ export const InteractiveStreetLanterns: React.FC<{
       postGeom.dispose();
     };
   }, [postGeom]);
+
+  const { spec } = usePerformanceProfile();
+  if (spec.assetDetailLevel !== 'full') {
+    const pick = (i: number) => {
+      const id = lanterns[i].id;
+      if (lightSwitchMode || !onSelectMemory) onToggleLight(id);
+      else onSelectMemory('elem-' + id);
+    };
+    return <>
+      <SceneryBatch shape="pole" onPick={pick} items={moscowLamps.map(l => ({
+        ...l, y: l.y + 0.9, scale: 1, color: '#485160',
+      }))} />
+      <SceneryBatch shape="lamp" onPick={pick} items={moscowLamps.map(l => ({
+        ...l, y: l.y + 1.87, scale: 1, color: l.lit ? '#ffdc89' : '#485160',
+      }))} />
+    </>;
+  }
 
   return (
     <group>
@@ -866,6 +941,18 @@ export const LivingTreesAndWind: React.FC<{
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [bushes, flowers, rocks, vegDensity]
   );
+
+  if (perf.spec.assetDetailLevel !== 'full') {
+    const pick = (i: number) => onSelectMemory?.(['elem-tree-pine', 'elem-tree-oak', 'elem-tree-maple'][trees[i].species]);
+    return <>
+      <SceneryBatch shape="trunk" onPick={pick} items={trees.map(t => ({
+        ...t, y: 0.29 + t.scale * 0.55, color: '#81583f',
+      }))} />
+      <SceneryBatch shape="crown" onPick={pick} items={trees.map(t => ({
+        ...t, y: 0.29 + t.scale * 1.38, color: ['#347765', '#739752', '#c27a53'][t.species],
+      }))} />
+    </>;
+  }
 
   const proceduralTreesFallback = (
     <>

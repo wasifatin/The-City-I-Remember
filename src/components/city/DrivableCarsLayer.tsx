@@ -1,3 +1,4 @@
+import { useWalkMode } from '@/lib/walkMode';
 import React, { Component, Suspense, useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { useCityGLTF as useGLTF } from '@/components/city/gltfLoader';
@@ -513,7 +514,8 @@ export const DrivableCarsLayer: React.FC<{
 }> = ({ parkedCars, buildings = [], includeTraffic = true, reducedMotion, isLight, sceneTransforms }) => {
   const perf = usePerformanceProfile();
   const fallback = <ProceduralCarsFallback cars={parkedCars} />;
-  if (perf.spec.assetDetailLevel === 'procedural') {
+  const { active: walking } = useWalkMode();
+  if (!walking && perf.spec.assetDetailLevel !== 'full') {
     return fallback;
   }
   return (

@@ -1,3 +1,4 @@
+import { usePerformanceProfile } from '@/lib/performanceProfile';
 import React, { useMemo } from 'react';
 import * as THREE from 'three';
 import { CityHtml as Html } from '@/components/city/CityHtml';
@@ -109,6 +110,7 @@ export const TexturedPlotIslandMesh: React.FC<{
     ];
   }, [showDefaultGreenery, greeneryDensity, plot.radius]);
 
+  const decorativeLights = usePerformanceProfile().spec.maxPointLights > 3;
   return (
     <group
       position={[plot.centerX, 0, plot.centerZ]}
@@ -258,7 +260,7 @@ export const TexturedPlotIslandMesh: React.FC<{
       )}
       {furniture.length > 0 && <UploadedGardenChairTableBatch items={furniture} fallback={null} />}
 
-      <pointLight
+      <pointLight visible={decorativeLights}
         position={[0, 3.4, 0]}
         color={plot.lightColor}
         intensity={isLight ? 1.15 : isStarter ? 2.5 : 2.3}
@@ -297,7 +299,9 @@ export const TexturedBridgeMesh: React.FC<{
   const angle = Math.atan2(dx, dz);
   const mx = (b.from[0] + b.to[0]) / 2;
   const mz = (b.from[1] + b.to[1]) / 2;
-  const segCount = Math.max(7, Math.min(14, Math.round(len * 1.4)));
+  const perf = usePerformanceProfile();
+  const compact = perf.activeProfile === 'fallback' && perf.currentDpr < 0.6;
+  const segCount = compact ? 3 : Math.max(7, Math.min(14, Math.round(len * 1.4)));
   const isWood = b.style === 'lantern-wood';
   const deckColor = isWood
     ? isLight

@@ -74,10 +74,10 @@ export const PERFORMANCE_PROFILES: Record<PerformanceProfileId, PerformanceProfi
     shadows: false,
     shadowMapSize: 512,
     postProcessing: false,
-    enableIbl: true,
-    hdriResolution: '1k',
-    waterMode: 'shader',
-    maxAnimatedRigs: 18,
+    enableIbl: false,
+    hdriResolution: 'none',
+    waterMode: 'lite',
+    maxAnimatedRigs: 6,
     maxAnimatedDistance: 30,
     animationTickDivisor: 1,
     maxPointLights: 5,
@@ -85,7 +85,7 @@ export const PERFORMANCE_PROFILES: Record<PerformanceProfileId, PerformanceProfi
     propDensityScale: 0.72,
     maxTextureAnisotropy: 4,
     prefer1kTextures: true,
-    enablePbrTextures: true,
+    enablePbrTextures: false,
     enableFuturisticDrones: true,
     maxFuturisticDrones: 14,
     assetDetailLevel: 'core',
@@ -104,7 +104,7 @@ export const PERFORMANCE_PROFILES: Record<PerformanceProfileId, PerformanceProfi
     enableIbl: false,
     hdriResolution: 'none',
     waterMode: 'lite',
-    maxAnimatedRigs: 12,
+    maxAnimatedRigs: 4,
     maxAnimatedDistance: 24,
     animationTickDivisor: 2,
     maxPointLights: 3,
@@ -112,7 +112,7 @@ export const PERFORMANCE_PROFILES: Record<PerformanceProfileId, PerformanceProfi
     propDensityScale: 0.55,
     maxTextureAnisotropy: 2,
     prefer1kTextures: true,
-    enablePbrTextures: true,
+    enablePbrTextures: false,
     enableFuturisticDrones: true,
     maxFuturisticDrones: 8,
     assetDetailLevel: 'essential',
@@ -122,8 +122,8 @@ export const PERFORMANCE_PROFILES: Record<PerformanceProfileId, PerformanceProfi
     id: 'fallback',
     label: 'Fallback',
     targetFps: 30,
-    minDpr: 0.65,
-    maxDpr: 1.0,
+    minDpr: 0.45,
+    maxDpr: 0.85,
     antialias: false,
     shadows: false,
     shadowMapSize: 512,
@@ -131,7 +131,7 @@ export const PERFORMANCE_PROFILES: Record<PerformanceProfileId, PerformanceProfi
     enableIbl: false,
     hdriResolution: 'none',
     waterMode: 'flat',
-    maxAnimatedRigs: 4,
+    maxAnimatedRigs: 2,
     maxAnimatedDistance: 18,
     animationTickDivisor: 3,
     maxPointLights: 1,
@@ -393,7 +393,10 @@ function syncDomAttribute(state: AdaptiveRuntimeState) {
 
 syncDomAttribute(runtimeState);
 
+// Keep the React snapshot stable when only diagnostic samples change.
+let renderSnapshot = runtimeState;
 function commitRuntime(next: AdaptiveRuntimeState) {
+  renderSnapshot = next;
   runtimeState = next;
   syncDomAttribute(next);
   runtimeListeners.forEach((fn) => fn());
@@ -462,11 +465,8 @@ export const performanceProfile = {
     ) {
       return;
     }
-    commitRuntime({
-      ...runtimeState,
-      currentFps: fpsRounded,
-      averageFrameMs: msRounded,
-    });
+    // Telemetry is polled by diagnostics. Don't re-render every scene subscriber.
+    runtimeState = { ...runtimeState, currentFps: fpsRounded, averageFrameMs: msRounded };
   },
   refreshViewportMetrics() {
     if (typeof window === 'undefined') return;
@@ -503,7 +503,7 @@ export const performanceProfile = {
 export function usePerformanceProfile(): AdaptiveRuntimeState {
   return useSyncExternalStore(
     performanceProfile.subscribe,
-    performanceProfile.get,
-    performanceProfile.get
+    () => renderSnapshot,
+    () => renderSnapshot
   );
 }

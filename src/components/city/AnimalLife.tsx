@@ -512,11 +512,9 @@ export const AnimalLife: React.FC<{ buildings: CityBuilding[]; reducedMotion: bo
   );
 
   const perf = usePerformanceProfile();
-  const maxAnimals = perf.activeProfile === 'fallback'
-    ? 6
-    : perf.activeProfile === 'performance'
-      ? 12
-      : DEFS.length;
+  const maxAnimals = perf.activeProfile === 'high'
+    ? DEFS.length
+    : Math.min(DEFS.length, perf.spec.maxAnimatedRigs);
   const animTickRef = useRef(0);
   const animAccumRef = useRef(0);
 

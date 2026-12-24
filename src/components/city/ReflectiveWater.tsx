@@ -170,11 +170,7 @@ export const ReflectiveWater: React.FC<ReflectiveWaterProps> = ({
     return (
       <mesh position={[0, -0.05, 2]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow={false}>
         <planeGeometry args={[170, 170, 1, 1]} />
-        <meshStandardMaterial
-          color={isLight ? '#4A9FC4' : '#0E2030'}
-          roughness={0.32}
-          metalness={0.28}
-        />
+        <meshBasicMaterial color={isLight ? '#4A9FC4' : '#0E2030'} />
       </mesh>
     );
   }

@@ -180,6 +180,7 @@ declare global {
       frameMs: number;
       drawCalls: number;
       triangles: number;
+      frameLoop: string;
     };
   }
 }
@@ -193,13 +194,14 @@ export const AdaptivePerformanceGovernor: React.FC<AdaptivePerformanceGovernorPr
   active,
   onFallbackLowFps,
 }) => {
-  const { gl, scene, camera, setDpr } = useThree();
+  const { gl, scene, camera, setDpr, get } = useThree();
   const perf = usePerformanceProfile();
   const governorRef = useRef<FpsGovernorEngine | null>(null);
   if (!governorRef.current) {
     governorRef.current = new FpsGovernorEngine(perf.spec.targetFps);
   }
   const lastReportRef = useRef<number>(0);
+  const stalledFrames = useRef(0);
 
   // Register synchronous pre-capture render hook (lets preserveDrawingBuffer stay false)
   // and lightweight performance telemetry for diagnostics/tests.
@@ -216,6 +218,7 @@ export const AdaptivePerformanceGovernor: React.FC<AdaptivePerformanceGovernorPr
         frameMs: state.averageFrameMs,
         drawCalls: gl.info.render.calls,
         triangles: gl.info.render.triangles,
+        frameLoop: get().frameloop,
       };
     };
     return () => {
@@ -247,10 +250,28 @@ export const AdaptivePerformanceGovernor: React.FC<AdaptivePerformanceGovernorPr
   }, [gl, setDpr]);
 
   useFrame((_, delta) => {
-    if (!active) return;
+    if (!active) {
+      stalledFrames.current = 0;
+      return;
+    }
     const engine = governorRef.current!;
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const state = performanceProfile.get();
+
+    // Repeated very slow frames can exceed the governor's pause-spike cutoff.
+    // Respond to a sustained run, never to a single tab resume or asset upload.
+    stalledFrames.current = delta > 0.09 ? stalledFrames.current + 1 : 0;
+    if (stalledFrames.current >= 8) {
+      stalledFrames.current = 0;
+      if (state.activeProfile !== 'fallback') {
+        qualityTier.downgrade();
+        engine.reset(nowMs, performanceProfile.get().spec.targetFps);
+      } else {
+        performanceProfile.setDynamicDpr(state.spec.minDpr);
+        onFallbackLowFps?.();
+      }
+      return;
+    }
 
     const decision = engine.step({
       deltaMs: delta * 1000,

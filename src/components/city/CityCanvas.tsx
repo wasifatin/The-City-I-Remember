@@ -111,7 +111,7 @@ const CameraRig: React.FC<CameraRigProps> = ({
   resetZoom,
 }) => {
   const controlsRef = useRef<MapControlsImpl | null>(null);
-  const { camera } = useThree();
+  const { camera, invalidate } = useThree();
   const keysPressedRef = useRef<Set<string>>(new Set());
   const [adjustCommand, setAdjustCommand] = useState<CameraAdjustCommand | null>(null);
   const activeFlyTweenRef = useRef<gsap.core.Tween | null>(null);
@@ -167,6 +167,7 @@ const CameraRig: React.FC<CameraRigProps> = ({
       const tag = document.activeElement?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       const k = e.key.toLowerCase();
+      invalidate();
       if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'w', 'a', 's', 'd', 'q', 'e'].includes(k)) {
         keysPressedRef.current.add(k);
       } else if ((k === '+' || k === '=') && controlsRef.current) {
@@ -202,6 +203,7 @@ const CameraRig: React.FC<CameraRigProps> = ({
   // Imperative UI orbit/tilt/zoom/reset adjustments
   useEffect(() => {
     if (!adjustCommand || !controlsRef.current) return;
+    invalidate();
     const controls = controlsRef.current;
     const ortho = camera as THREE.OrthographicCamera;
 
@@ -407,6 +409,8 @@ const CameraRig: React.FC<CameraRigProps> = ({
 
     const keys = keysPressedRef.current;
     if (keys.size > 0) {
+      invalidate();
+      delta = Math.min(delta, 0.1);
       camera.getWorldDirection(CAM_FWD);
       CAM_FWD.y = 0;
       if (CAM_FWD.lengthSq() > 0.0001) CAM_FWD.normalize();
@@ -437,6 +441,7 @@ const CameraRig: React.FC<CameraRigProps> = ({
 
   useEffect(() => {
     if (!flyRequest || !controlsRef.current) return;
+    invalidate();
     const controls = controlsRef.current;
     const ortho = camera as THREE.OrthographicCamera;
     const [tx, ty, tz] = flyRequest.target;
@@ -672,6 +677,11 @@ export const CityCanvas: React.FC = () => {
   const perf = usePerformanceProfile();
   const envState = useEnvironmentStore();
   const isRealistic = qualityTierValue === 'realistic';
+  // On devices that still stall at minimum resolution, draw the overview
+  // on input and scene changes. Keep continuous frames for real-time actions.
+  const onDemand = perf.activeProfile === 'fallback' && autoLowFpsDisabled &&
+    perf.currentDpr < 0.6 && !walkActive && !treeWalking && !risingBuilding &&
+    !isDraggingWorldItem && !customizeMode;
   const highFxEnabled = perf.spec.postProcessing && !autoLowFpsDisabled;
   const shadowEnabled = perf.spec.shadows;
   const fixedShadowMapSize = perf.spec.shadowMapSize;
@@ -771,7 +781,7 @@ export const CityCanvas: React.FC = () => {
       <Canvas
         orthographic
         shadows={shadowEnabled ? { type: THREE.PCFShadowMap } : false}
-        frameloop={tabHidden || listViewOpen || authModalOpen || route !== '/' ? 'demand' : 'always'}
+        frameloop={onDemand || tabHidden || listViewOpen || authModalOpen || route !== '/' ? 'demand' : 'always'}
         dpr={perf.currentDpr}
         gl={{
           powerPreference: 'high-performance',
@@ -843,7 +853,7 @@ export const CityCanvas: React.FC = () => {
             enteredCity={enteredCity}
             isDrifting={createWizardOpen}
             dragLocked={isDraggingWorldItem}
-            reducedMotion={reducedMotion}
+            reducedMotion={reducedMotion || onDemand}
             resetTarget={resetTarget}
             resetZoom={resetZoom}
           />

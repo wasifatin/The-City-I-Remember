@@ -62,6 +62,9 @@ function smoothBox(
   bevel = 0.025,
   bevelSegments = 2
 ): THREE.BufferGeometry {
+  // At city scale the bevel on a thin trim or window frame is subpixel.
+  // A box uses 12 triangles instead of hundreds of extruded curve faces.
+  if (Math.min(w, h, d) <= 0.18 || bevel <= 0.012) return new THREE.BoxGeometry(w, h, d);
   const b = Math.min(bevel, w * 0.16, h * 0.16, d * 0.16);
   const iw = Math.max(0.01, w - b * 2);
   const id = Math.max(0.01, d - b * 2);
@@ -86,8 +89,8 @@ function smoothBox(
     bevelEnabled: true,
     bevelThickness: b,
     bevelSize: b,
-    bevelSegments,
-    curveSegments: 6,
+    bevelSegments: Math.min(1, bevelSegments),
+    curveSegments: 2,
   });
   geom.center();
   geom.rotateX(-Math.PI / 2);

@@ -65,7 +65,7 @@ export const CityAtmosphere: React.FC<CityAtmosphereProps> = ({
   const isRealistic = tier === 'realistic';
   const effectiveShadowSize = perf.spec.shadowMapSize || shadowMapSize;
   const shadowsEnabled = perf.spec.shadows;
-  const iblBoost = perf.spec.enableIbl ? 0 : isLight ? 0.16 : 0.14;
+  const iblBoost = perf.spec.enableIbl ? 0 : isRealistic ? 0.08 : isLight ? 0.16 : 0.14;
   const preset = useMemo(() => getEnvironmentPreset(presetId), [presetId]);
   const lightingCfg = isLight ? preset.day : preset.night;
 
@@ -254,7 +254,7 @@ export const CityAtmosphere: React.FC<CityAtmosphereProps> = ({
     }
 
     if (keyLightRef.current) {
-      const sunScale = isLight && weatherEnabled ? weatherTint.sunScale : 1;
+      const sunScale = (isLight && weatherEnabled ? weatherTint.sunScale : 1) * (isRealistic ? 1.18 : 1);
       keyLightRef.current.color.lerp(targetKeyColor, alpha);
       keyLightRef.current.intensity = THREE.MathUtils.lerp(
         keyLightRef.current.intensity,

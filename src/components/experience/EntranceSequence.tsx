@@ -1,3 +1,4 @@
+import { GraphicsMode } from './GraphicsMode';
 import React from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Clock, Moon, RotateCcw, Sun } from 'lucide-react';
@@ -27,7 +28,7 @@ export const EntranceSequence: React.FC = () => {
           key="entrance-overlay"
           initial={{ opacity: 1 }}
           exit={{ opacity: 0, transition: { duration: 0.35, ease: [0.22, 1, 0.36, 1] } }}
-          className="fixed inset-0 z-40 flex flex-col justify-between px-6 py-8 sm:px-12 sm:py-10"
+          className="fixed inset-0 z-40 flex flex-col justify-between gap-4 overflow-y-auto px-6 py-6 sm:px-12 sm:py-10"
           style={{
             background: isLight
               ? 'radial-gradient(circle at 50% 44%, rgba(238, 243, 247, 0.36) 0%, rgba(238, 243, 247, 0.72) 62%, rgba(238, 243, 247, 0.90) 100%)'
@@ -155,7 +156,8 @@ export const EntranceSequence: React.FC = () => {
                   discovered.
                 </p>
 
-                <div className="mt-10">
+                {!webglFallbackReason && <div className="mt-5"><GraphicsMode /></div>}
+                <div className="mt-5">
                   <button
                     type="button"
                     onClick={enterCity}

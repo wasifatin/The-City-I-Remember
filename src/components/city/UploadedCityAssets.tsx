@@ -1,7 +1,6 @@
 import React, { Component, Suspense, useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { useCityGLTF as useGLTF, useClonedGltfScene } from '@/components/city/gltfLoader';
-import { usePerformanceProfile } from '@/lib/performanceProfile';
 import * as THREE from 'three';
 import {
   buildCitizenRigTemplate,
@@ -333,21 +332,17 @@ const TreesBatchInner: React.FC<{
             }}
           >
             <cylinderGeometry args={[0.68 * t.scale, 0.45 * t.scale, 2.1 * t.scale, 8]} />
-            <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+            <meshBasicMaterial visible={false} />
           </mesh>
         ))}
     </group>
   );
 };
 
-const ProceduralFallbackGate: React.FC<{
+const ModelBoundary: React.FC<{
   fallback: React.ReactNode;
   children: React.ReactNode;
 }> = ({ fallback, children }) => {
-  const perf = usePerformanceProfile();
-  if (perf.spec.assetDetailLevel !== 'full') {
-    return <>{fallback}</>;
-  }
   return (
     <AssetErrorBoundary fallback={fallback}>
       <Suspense fallback={fallback}>{children}</Suspense>
@@ -362,9 +357,9 @@ export const UploadedTreesBatch: React.FC<{
   onSelectMemory?: (memoryId: string) => void;
   fallback: React.ReactNode;
 }> = ({ fallback, ...rest }) => (
-  <ProceduralFallbackGate fallback={fallback}>
+  <ModelBoundary fallback={fallback}>
     <TreesBatchInner {...rest} />
-  </ProceduralFallbackGate>
+  </ModelBoundary>
 );
 
 const SingleTreeInner: React.FC<{ species: 0 | 1 | 2 }> = ({ species }) => {
@@ -498,9 +493,9 @@ export const UploadedCitizenModel: React.FC<{
   reducedMotion?: boolean;
   fallback: React.ReactNode;
 }> = ({ fallback, ...rest }) => (
-  <ProceduralFallbackGate fallback={fallback}>
+  <ModelBoundary fallback={fallback}>
     <CitizenModelInner {...rest} />
-  </ProceduralFallbackGate>
+  </ModelBoundary>
 );
 
 // ---------------------------------------------------------------------------
@@ -650,9 +645,9 @@ export const UploadedCatModel: React.FC<{
   reducedMotion: boolean;
   fallback: React.ReactNode;
 }> = ({ fallback, ...rest }) => (
-  <ProceduralFallbackGate fallback={fallback}>
+  <ModelBoundary fallback={fallback}>
     <CatModelInner {...rest} />
-  </ProceduralFallbackGate>
+  </ModelBoundary>
 );
 
 // ---------------------------------------------------------------------------
@@ -718,9 +713,9 @@ export const UploadedPigeonModel: React.FC<{
   reducedMotion: boolean;
   fallback: React.ReactNode;
 }> = ({ fallback, ...rest }) => (
-  <ProceduralFallbackGate fallback={fallback}>
+  <ModelBoundary fallback={fallback}>
     <PigeonModelInner {...rest} />
-  </ProceduralFallbackGate>
+  </ModelBoundary>
 );
 
 // ---------------------------------------------------------------------------
@@ -788,9 +783,9 @@ export const UploadedCowModel: React.FC<{
   reducedMotion: boolean;
   fallback: React.ReactNode;
 }> = ({ fallback, ...rest }) => (
-  <ProceduralFallbackGate fallback={fallback}>
+  <ModelBoundary fallback={fallback}>
     <CowModelInner {...rest} />
-  </ProceduralFallbackGate>
+  </ModelBoundary>
 );
 
 // ---------------------------------------------------------------------------
@@ -875,9 +870,9 @@ export const UploadedBoyCyclistModel: React.FC<{
   actorIndex: number;
   fallback: React.ReactNode;
 }> = ({ fallback, ...rest }) => (
-  <ProceduralFallbackGate fallback={fallback}>
+  <ModelBoundary fallback={fallback}>
     <BoyCyclistInner {...rest} />
-  </ProceduralFallbackGate>
+  </ModelBoundary>
 );
 
 // ---------------------------------------------------------------------------
@@ -995,9 +990,9 @@ export const UploadedDogModel: React.FC<{
   reducedMotion: boolean;
   fallback: React.ReactNode;
 }> = ({ fallback, ...rest }) => (
-  <ProceduralFallbackGate fallback={fallback}>
+  <ModelBoundary fallback={fallback}>
     <DogModelInner {...rest} />
-  </ProceduralFallbackGate>
+  </ModelBoundary>
 );
 
 // ---------------------------------------------------------------------------
@@ -1067,9 +1062,9 @@ export const UploadedGoatModel: React.FC<{
   reducedMotion: boolean;
   fallback: React.ReactNode;
 }> = ({ fallback, ...rest }) => (
-  <ProceduralFallbackGate fallback={fallback}>
+  <ModelBoundary fallback={fallback}>
     <GoatModelInner {...rest} />
-  </ProceduralFallbackGate>
+  </ModelBoundary>
 );
 
 // ---------------------------------------------------------------------------
@@ -1130,9 +1125,9 @@ export const UploadedChildModel: React.FC<{
   reducedMotion?: boolean;
   fallback: React.ReactNode;
 }> = ({ fallback, ...rest }) => (
-  <ProceduralFallbackGate fallback={fallback}>
+  <ModelBoundary fallback={fallback}>
     <ChildModelInner {...rest} />
-  </ProceduralFallbackGate>
+  </ModelBoundary>
 );
 
 // ---------------------------------------------------------------------------
@@ -1241,9 +1236,9 @@ const FountainInner: React.FC = () => {
 };
 
 export const UploadedFountainModel: React.FC<{ fallback: React.ReactNode }> = ({ fallback }) => (
-  <ProceduralFallbackGate fallback={fallback}>
+  <ModelBoundary fallback={fallback}>
     <FountainInner />
-  </ProceduralFallbackGate>
+  </ModelBoundary>
 );
 
 // ---------------------------------------------------------------------------
@@ -1280,9 +1275,9 @@ const StatueDreamInner: React.FC = () => {
 };
 
 export const UploadedStatueModel: React.FC<{ fallback: React.ReactNode }> = ({ fallback }) => (
-  <ProceduralFallbackGate fallback={fallback}>
+  <ModelBoundary fallback={fallback}>
     <StatueDreamInner />
-  </ProceduralFallbackGate>
+  </ModelBoundary>
 );
 
 // ---------------------------------------------------------------------------
@@ -1340,9 +1335,9 @@ export const UploadedShaheedMinarModel: React.FC<{
   scale?: number;
   fallback: React.ReactNode;
 }> = ({ fallback, ...rest }) => (
-  <ProceduralFallbackGate fallback={fallback}>
+  <ModelBoundary fallback={fallback}>
     <ShaheedMinarInner {...rest} />
-  </ProceduralFallbackGate>
+  </ModelBoundary>
 );
 
 // ---------------------------------------------------------------------------
@@ -1395,9 +1390,9 @@ export const UploadedStationModel: React.FC<{ isLight: boolean; fallback: React.
   isLight,
   fallback,
 }) => (
-  <ProceduralFallbackGate fallback={fallback}>
+  <ModelBoundary fallback={fallback}>
     <StationModelInner isLight={isLight} />
-  </ProceduralFallbackGate>
+  </ModelBoundary>
 );
 
 const StationBatchInner: React.FC<{
@@ -1549,7 +1544,7 @@ const StationBatchInner: React.FC<{
           }}
         >
           <boxGeometry args={[3.3 * b.scale, 1.1 * b.scale, 1.7 * b.scale]} />
-          <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+          <meshBasicMaterial visible={false} />
         </mesh>
       ))}
     </group>
@@ -1655,9 +1650,9 @@ export const UploadedRailTrackBatch: React.FC<{
   segments: RailTrackSegmentPlacement[];
   fallback: React.ReactNode;
 }> = ({ fallback, ...rest }) => (
-  <ProceduralFallbackGate fallback={fallback}>
+  <ModelBoundary fallback={fallback}>
     <RailTrackBatchInner {...rest} />
-  </ProceduralFallbackGate>
+  </ModelBoundary>
 );
 
 // ---------------------------------------------------------------------------
@@ -1735,9 +1730,9 @@ export const UploadedTrainCarModel: React.FC<{
   isLight: boolean;
   fallback: React.ReactNode;
 }> = ({ fallback, ...rest }) => (
-  <ProceduralFallbackGate fallback={fallback}>
+  <ModelBoundary fallback={fallback}>
     <TrainCarInner {...rest} />
-  </ProceduralFallbackGate>
+  </ModelBoundary>
 );
 
 // ---------------------------------------------------------------------------
@@ -1820,9 +1815,9 @@ export const UploadedGardenChairTableBatch: React.FC<{
   items: GardenChairTableItem[];
   fallback: React.ReactNode;
 }> = ({ fallback, ...rest }) => (
-  <ProceduralFallbackGate fallback={fallback}>
+  <ModelBoundary fallback={fallback}>
     <GardenChairTableBatchInner {...rest} />
-  </ProceduralFallbackGate>
+  </ModelBoundary>
 );
 
 // ---------------------------------------------------------------------------
@@ -1919,9 +1914,9 @@ const WoodenBoatInner: React.FC = () => {
 };
 
 export const UploadedWoodenBoatModel: React.FC<{ fallback: React.ReactNode }> = ({ fallback }) => (
-  <ProceduralFallbackGate fallback={fallback}>
+  <ModelBoundary fallback={fallback}>
     <WoodenBoatInner />
-  </ProceduralFallbackGate>
+  </ModelBoundary>
 );
 
 // ---------------------------------------------------------------------------
@@ -2017,9 +2012,9 @@ export const UploadedShopModel: React.FC<{
   isLight: boolean;
   fallback: React.ReactNode;
 }> = ({ fallback, ...rest }) => (
-  <ProceduralFallbackGate fallback={fallback}>
+  <ModelBoundary fallback={fallback}>
     <ShopModelInner {...rest} />
-  </ProceduralFallbackGate>
+  </ModelBoundary>
 );
 
 // ---------------------------------------------------------------------------
@@ -2087,9 +2082,9 @@ export const UploadedPalmTreeModel: React.FC<{
   calmMode?: boolean;
   fallback: React.ReactNode;
 }> = ({ fallback, ...rest }) => (
-  <ProceduralFallbackGate fallback={fallback}>
+  <ModelBoundary fallback={fallback}>
     <PalmTreeInner {...rest} />
-  </ProceduralFallbackGate>
+  </ModelBoundary>
 );
 
 // ---------------------------------------------------------------------------
@@ -2260,7 +2255,7 @@ const DreamHouseBatchInner: React.FC<{
           }}
         >
           <cylinderGeometry args={[1.15 * b.scale, 1.15 * b.scale, 1.2 * b.scale, 10]} />
-          <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+          <meshBasicMaterial visible={false} />
         </mesh>
       ))}
     </group>
@@ -2325,9 +2320,9 @@ const PlaysetInner: React.FC = () => {
 };
 
 export const UploadedPlaysetModel: React.FC<{ fallback: React.ReactNode }> = ({ fallback }) => (
-  <ProceduralFallbackGate fallback={fallback}>
+  <ModelBoundary fallback={fallback}>
     <PlaysetInner />
-  </ProceduralFallbackGate>
+  </ModelBoundary>
 );
 
 // ---------------------------------------------------------------------------
@@ -2476,7 +2471,7 @@ const ConcreteBuildingBatchInner: React.FC<{
           }}
         >
           <boxGeometry args={[2.25 * b.scale, 1.7 * b.scale, 2.25 * b.scale]} />
-          <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+          <meshBasicMaterial visible={false} />
         </mesh>
       ))}
     </group>
@@ -2682,7 +2677,7 @@ const LearningBuildingBatchInner: React.FC<{
                 : [2.7 * b.scale, 1.35 * b.scale, 2.0 * b.scale]
             }
           />
-          <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+          <meshBasicMaterial visible={false} />
         </mesh>
       ))}
     </group>
@@ -2881,7 +2876,7 @@ const MoscowLampsBatchInner: React.FC<{
           }}
         >
           <cylinderGeometry args={[0.26, 0.26, 1.75, 6]} />
-          <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+          <meshBasicMaterial visible={false} />
         </mesh>
       ))}
     </group>
@@ -2896,9 +2891,9 @@ export const UploadedMoscowLampsBatch: React.FC<{
   onSelectMemory?: (memoryId: string) => void;
   fallback: React.ReactNode;
 }> = ({ fallback, ...rest }) => (
-  <ProceduralFallbackGate fallback={fallback}>
+  <ModelBoundary fallback={fallback}>
     <MoscowLampsBatchInner {...rest} />
-  </ProceduralFallbackGate>
+  </ModelBoundary>
 );
 
 // ---------------------------------------------------------------------------
@@ -3097,7 +3092,7 @@ const HouseBatchInner: React.FC<{
             }}
           >
             <cylinderGeometry args={[hitR * b.scale, hitR * b.scale, hitH * b.scale, 10]} />
-            <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+            <meshBasicMaterial visible={false} />
           </mesh>
         );
       })}

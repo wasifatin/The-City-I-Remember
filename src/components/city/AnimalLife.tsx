@@ -784,7 +784,7 @@ export const AnimalLife: React.FC<{ buildings: CityBuilding[]; reducedMotion: bo
               }}
             >
               <sphereGeometry args={[hit.r, 10, 8]} />
-              <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+              <meshBasicMaterial visible={false} />
             </mesh>
           </group>
         );

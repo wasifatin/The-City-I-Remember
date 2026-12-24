@@ -177,7 +177,7 @@ export const FuturisticControls: React.FC = () => {
           type="button"
           className={btn}
           aria-pressed={realistic}
-          aria-label={realistic ? 'Switch to standard graphics' : 'Switch to realistic graphics'}
+          aria-label={realistic ? 'Switch to normal graphics' : 'Switch to realistic graphics'}
           title={realistic ? 'Realistic mode: on' : 'Realistic mode: off'}
           data-active={realistic}
           onClick={() => qualityTier.toggle()}

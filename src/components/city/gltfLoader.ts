@@ -1,4 +1,5 @@
-import { useEffect, useMemo } from 'react';
+import overviewModels from '@/config/overviewModels.json';
+import { createContext, use, useContext, useDeferredValue, useEffect, useMemo } from 'react';
 import { useGLTF } from '@react-three/drei';
 import { useThree } from '@react-three/fiber';
 import * as THREE from 'three';
@@ -49,7 +50,40 @@ export function applyCityGltfExtensions(
  * Drop-in replacement for Drei's `useGLTF` configured for local self-hosted
  * Draco, Meshopt, and KTX2 decoders with zero external CDN requests.
  */
-export function useCityGLTF(url: string): GLTF {
+export const OverviewGeometry = createContext(false);
+const variants = new Set(overviewModels);
+
+// Stagger cold loads so texture uploads, rig creation and shader compilation
+// don't all land on the same frame. Instances share one slot per URL.
+const scheduled = new Map<string, Promise<void>>();
+const pending: Array<() => void> = [];
+let running = false;
+function releaseNext() {
+  pending.shift()?.();
+  running = pending.length > 0;
+  if (running) requestAnimationFrame(releaseNext);
+}
+
+function modelSlot(url: string) {
+  let slot = scheduled.get(url);
+  if (!slot) {
+    slot = new Promise<void>(resolve => pending.push(resolve));
+    scheduled.set(url, slot);
+    if (!running) {
+      running = true;
+      requestAnimationFrame(releaseNext);
+    }
+  }
+  return slot;
+}
+
+export function useCityGLTF(source: string): GLTF {
+  const distant = useContext(OverviewGeometry);
+  // Keep the last complete model visible until the next detail level is ready.
+  const url = useDeferredValue(distant && variants.has(source)
+    ? source.replace('/assets/models/', '/overview/')
+    : source);
+  use(modelSlot(url));
   const gl = useThree((state) => state.gl);
   return useGLTF(url, DRACO_DECODER_PATH, true, (loader) => {
     applyCityGltfExtensions(

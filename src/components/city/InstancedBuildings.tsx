@@ -58,7 +58,7 @@ const BuildingTypeBatch: React.FC<BatchProps> = ({
   themeMode,
   items,
   useLowLod = true,
-  blueprint: original,
+  blueprint,
   plasterMap,
   clapboardMap,
   roofTileMap,
@@ -79,32 +79,6 @@ const BuildingTypeBatch: React.FC<BatchProps> = ({
   onHoverEnter,
   onHoverLeave,
 }) => {
-  const { spec, currentDpr } = usePerformanceProfile();
-  const compact = spec.id === 'fallback' && currentDpr < 0.6 && useLowLod;
-  // Keep each memory's original footprint, color, selection and light state.
-  const blueprint = useMemo<BuildingBlueprint>(() => {
-    if (!compact) return original;
-    if (!original.walls.boundingBox) original.walls.computeBoundingBox();
-    const size = original.walls.boundingBox!.getSize(new THREE.Vector3());
-    const w = Math.max(0.65, size.x);
-    const h = Math.max(0.55, size.y);
-    const d = Math.max(0.65, size.z);
-    return {
-      ...original,
-      walls: new THREE.BoxGeometry(w, h, d).translate(0, h / 2, 0),
-      roof: new THREE.ConeGeometry(0.78, 0.55, 4).rotateY(Math.PI / 4)
-        .scale(w, 1, d).translate(0, h + 0.275, 0),
-      windows: new THREE.BoxGeometry(w + 0.015, 0.15, d + 0.015).translate(0, h * 0.62, 0),
-      accent: undefined,
-    };
-  }, [original, compact]);
-  useEffect(() => () => {
-    if (blueprint === original) return;
-    blueprint.walls.dispose();
-    blueprint.roof.dispose();
-    blueprint.windows.dispose();
-  }, [blueprint, original]);
-
   const wallsRef = useRef<THREE.InstancedMesh>(null);
   const roofRef = useRef<THREE.InstancedMesh>(null);
   const accentRef = useRef<THREE.InstancedMesh>(null);
@@ -242,7 +216,6 @@ const BuildingTypeBatch: React.FC<BatchProps> = ({
       windowsRef.current.computeBoundingSphere();
     }
   }, [
-    blueprint,
     isLight,
     items,
     elementLights,
@@ -294,7 +267,6 @@ const BuildingTypeBatch: React.FC<BatchProps> = ({
   };
 
   const { tier } = useQualityTier();
-  const basicLighting = spec.maxPointLights <= 3;
   const assetId = items.length > 0 ? getBuildingAssetId(items[0].buildingType) : null;
   const realAvailability = useAssetAvailable(tier === 'realistic' ? assetId : null);
   const useRealModel =
@@ -375,7 +347,7 @@ const BuildingTypeBatch: React.FC<BatchProps> = ({
               }}
             >
               <cylinderGeometry args={[hitRadius * s, hitRadius * s, s * 1.7, 10]} />
-              <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+              <meshBasicMaterial visible={false} />
             </mesh>
           );
         })}
@@ -395,7 +367,7 @@ const BuildingTypeBatch: React.FC<BatchProps> = ({
         onPointerOut={handlePointerOut}
         onClick={handleClick}
       >
-        {basicLighting ? <meshLambertMaterial /> : !wallPbrMat && (
+        {!wallPbrMat && (
           <meshStandardMaterial
             map={blueprint.useClapboard ? clapboardMap : plasterMap}
             bumpMap={blueprint.useClapboard ? clapboardMap : plasterMap}
@@ -415,7 +387,7 @@ const BuildingTypeBatch: React.FC<BatchProps> = ({
         onPointerOut={handlePointerOut}
         onClick={handleClick}
       >
-        {basicLighting ? <meshLambertMaterial /> : !roofPbrMat && (
+        {!roofPbrMat && (
           <meshStandardMaterial
             map={blueprint.useAwningStripe ? awningStripeMap : roofTileMap}
             bumpMap={blueprint.useAwningStripe ? awningStripeMap : roofTileMap}
@@ -435,7 +407,7 @@ const BuildingTypeBatch: React.FC<BatchProps> = ({
           onPointerOut={handlePointerOut}
           onClick={handleClick}
         >
-          {basicLighting ? <meshLambertMaterial /> : <meshStandardMaterial roughness={0.78} metalness={0.08} />}
+          <meshStandardMaterial roughness={0.78} metalness={0.08} />
         </instancedMesh>
       )}
 
@@ -474,8 +446,6 @@ interface InstancedCityBuildingsProps {
   onToggleLight: (buildingId: string) => void;
   onHover: (buildingId: string | null) => void;
 }
-
-const NO_BUILDINGS: CityBuilding[] = [];
 
 export const InstancedCityBuildings: React.FC<InstancedCityBuildingsProps> = ({
   themeMode = 'dark',
@@ -572,15 +542,11 @@ export const InstancedCityBuildings: React.FC<InstancedCityBuildingsProps> = ({
     [buildings, risingBuildingId]
   );
 
-  // Keep every memory interactive while avoiding GLB decoding on constrained GPUs.
   const { spec } = usePerformanceProfile();
-  const simple = spec.assetDetailLevel !== 'full';
-  const detailedBuildings = simple ? NO_BUILDINGS : visibleBuildings;
-
   const grouped = useMemo(() => {
     const map = new Map<BuildingVariantKey, CityBuilding[]>();
     for (const b of visibleBuildings) {
-      if (!simple && (
+      if (
         b.buildingType === 'house' ||
         b.buildingType === 'cafe' ||
         b.buildingType === 'garden' ||
@@ -588,7 +554,7 @@ export const InstancedCityBuildings: React.FC<InstancedCityBuildingsProps> = ({
         b.buildingType === 'observatory' ||
         b.buildingType === 'school' ||
         b.buildingType === 'shaheed_monument'
-      )) {
+      ) {
         continue; // Rendered via Uploaded* components
       }
       const variant: BuildingVariantKey = b.buildingType;
@@ -597,13 +563,13 @@ export const InstancedCityBuildings: React.FC<InstancedCityBuildingsProps> = ({
       map.set(variant, list);
     }
     return map;
-  }, [visibleBuildings, simple]);
+  }, [visibleBuildings]);
 
   // Split house, cafe, and garden structures across the 3 new uploaded architectures
   // (0: Stylized Ochre Townhouse, 1: Residential Family House, 2: Weathered Timber House)
   const houseBatches = useMemo<[UploadedHouseItem[], UploadedHouseItem[], UploadedHouseItem[]]>(() => {
     const out: [UploadedHouseItem[], UploadedHouseItem[], UploadedHouseItem[]] = [[], [], []];
-    for (const b of detailedBuildings) {
+    for (const b of visibleBuildings) {
       if (b.buildingType !== 'house' && b.buildingType !== 'cafe' && b.buildingType !== 'garden') {
         continue;
       }
@@ -638,7 +604,7 @@ export const InstancedCityBuildings: React.FC<InstancedCityBuildingsProps> = ({
     }
     return out;
   }, [
-    detailedBuildings,
+    visibleBuildings,
     elementLights,
     dimCity,
     selectedMemoryId,
@@ -654,7 +620,7 @@ export const InstancedCityBuildings: React.FC<InstancedCityBuildingsProps> = ({
   const stationBatches = useMemo<[UploadedHouseItem[], UploadedHouseItem[], UploadedHouseItem[]]>(() => {
     const out: [UploadedHouseItem[], UploadedHouseItem[], UploadedHouseItem[]] = [[], [], []];
     let idx = 0;
-    for (const b of detailedBuildings) {
+    for (const b of visibleBuildings) {
       if (b.buildingType !== 'station') continue;
       const mIdx = (idx % 3) as 0 | 1 | 2;
       idx += 1;
@@ -677,7 +643,7 @@ export const InstancedCityBuildings: React.FC<InstancedCityBuildingsProps> = ({
     }
     return out;
   }, [
-    detailedBuildings,
+    visibleBuildings,
     elementLights,
     dimCity,
     selectedMemoryId,
@@ -693,7 +659,7 @@ export const InstancedCityBuildings: React.FC<InstancedCityBuildingsProps> = ({
   const dreamHouseBatches = useMemo<[UploadedHouseItem[], UploadedHouseItem[]]>(() => {
     const out: [UploadedHouseItem[], UploadedHouseItem[]] = [[], []];
     let idx = 0;
-    for (const b of detailedBuildings) {
+    for (const b of visibleBuildings) {
       if (b.buildingType !== 'observatory') continue;
       const mIdx: 0 | 1 = idx % 2 === 0 ? 0 : 1;
       idx += 1;
@@ -716,7 +682,7 @@ export const InstancedCityBuildings: React.FC<InstancedCityBuildingsProps> = ({
     }
     return out;
   }, [
-    detailedBuildings,
+    visibleBuildings,
     elementLights,
     dimCity,
     selectedMemoryId,
@@ -735,7 +701,7 @@ export const InstancedCityBuildings: React.FC<InstancedCityBuildingsProps> = ({
     const out: [UploadedHouseItem[], UploadedHouseItem[], UploadedHouseItem[]] = [[], [], []];
     let idx = 0;
     let hasLearningQuarter = false;
-    for (const b of detailedBuildings) {
+    for (const b of visibleBuildings) {
       if (b.districtId === 'learning-quarter') hasLearningQuarter = true;
       if (b.buildingType !== 'school') continue;
       const mIdx: 0 | 1 = idx % 2 === 0 ? 0 : 1;
@@ -780,7 +746,7 @@ export const InstancedCityBuildings: React.FC<InstancedCityBuildingsProps> = ({
     }
     return out;
   }, [
-    detailedBuildings,
+    visibleBuildings,
     elementLights,
     sceneTransforms,
     dimCity,
@@ -794,8 +760,8 @@ export const InstancedCityBuildings: React.FC<InstancedCityBuildingsProps> = ({
   ]);
 
   const shaheedBuildings = useMemo(
-    () => detailedBuildings.filter((b) => b.buildingType === 'shaheed_monument'),
-    [detailedBuildings]
+    () => visibleBuildings.filter((b) => b.buildingType === 'shaheed_monument'),
+    [visibleBuildings]
   );
 
   const selectedBuilding = useMemo(
@@ -965,7 +931,7 @@ export const InstancedCityBuildings: React.FC<InstancedCityBuildingsProps> = ({
           <UploadedShaheedMinarModel isLight={isLight} fallback={null} />
           <mesh position={[0, 0.9, 0]}>
             <cylinderGeometry args={[1.45, 1.45, 1.9, 10]} />
-            <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+            <meshBasicMaterial visible={false} />
           </mesh>
         </group>
       ))}

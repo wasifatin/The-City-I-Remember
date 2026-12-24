@@ -212,27 +212,6 @@ export const LivingWaterfallFountain: React.FC<{
   });
 
   const travertineColor = isLight ? '#B69A7E' : '#8A6F56';
-  if (perf.activeProfile === 'fallback' && perf.currentDpr < 0.6) {
-    return (
-      <group position={position} scale={scale} onClick={event => {
-        event.stopPropagation();
-        onSelectMemory?.(memoryId);
-      }}>
-        <mesh position={[0, 0.14, 0]}>
-          <cylinderGeometry args={[1.25, 1.32, 0.28, 14]} />
-          <meshLambertMaterial color={travertineColor} />
-        </mesh>
-        <mesh position={[0, 0.29, 0]}>
-          <cylinderGeometry args={[1.1, 1.1, 0.04, 14]} />
-          <meshBasicMaterial color="#5499b0" />
-        </mesh>
-        <mesh position={[0, 0.81, 0]}>
-          <cylinderGeometry args={[0.3, 0.14, 1.02, 10]} />
-          <meshLambertMaterial color={travertineColor} />
-        </mesh>
-      </group>
-    );
-  }
 
   return (
     <group position={position} scale={scale}>
@@ -299,7 +278,7 @@ export const LivingWaterfallFountain: React.FC<{
           }}
         >
           <cylinderGeometry args={[1.65, 1.75, 2.6, 12]} />
-          <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+          <meshBasicMaterial visible={false} />
         </mesh>
       )}
     </group>
@@ -495,7 +474,7 @@ const SingleLantern3D: React.FC<{
         }}
       >
         <cylinderGeometry args={[0.38, 0.38, 2.3, 8]} />
-        <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+        <meshBasicMaterial visible={false} />
       </mesh>
     </group>
   );
@@ -574,8 +553,8 @@ export const InteractiveStreetLanterns: React.FC<{
     };
   }, [postGeom]);
 
-  const { spec } = usePerformanceProfile();
-  if (spec.assetDetailLevel !== 'full') {
+  const compact = usePerformanceProfile().spec.assetDetailLevel !== 'full';
+  const lampPlaceholder = () => {
     const pick = (i: number) => {
       const id = lanterns[i].id;
       if (lightSwitchMode || !onSelectMemory) onToggleLight(id);
@@ -589,7 +568,7 @@ export const InteractiveStreetLanterns: React.FC<{
         ...l, y: l.y + 1.87, scale: 1, color: l.lit ? '#ffdc89' : '#485160',
       }))} />
     </>;
-  }
+  };
 
   return (
     <group>
@@ -599,7 +578,7 @@ export const InteractiveStreetLanterns: React.FC<{
         lightSwitchMode={lightSwitchMode}
         onToggleLight={onToggleLight}
         onSelectMemory={onSelectMemory}
-        fallback={
+        fallback={compact ? lampPlaceholder() :
           <>
             {lanterns.map((lantern) => (
               <SingleLantern3D
@@ -810,7 +789,7 @@ const SingleWindTree3D: React.FC<{
           }}
         >
           <cylinderGeometry args={[0.72, 0.56, 2.3, 8]} />
-          <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+          <meshBasicMaterial visible={false} />
         </mesh>
       )}
     </group>
@@ -942,7 +921,7 @@ export const LivingTreesAndWind: React.FC<{
     [bushes, flowers, rocks, vegDensity]
   );
 
-  if (perf.spec.assetDetailLevel !== 'full') {
+  const treePlaceholder = () => {
     const pick = (i: number) => onSelectMemory?.(['elem-tree-pine', 'elem-tree-oak', 'elem-tree-maple'][trees[i].species]);
     return <>
       <SceneryBatch shape="trunk" onPick={pick} items={trees.map(t => ({
@@ -952,9 +931,9 @@ export const LivingTreesAndWind: React.FC<{
         ...t, y: 0.29 + t.scale * 1.38, color: ['#347765', '#739752', '#c27a53'][t.species],
       }))} />
     </>;
-  }
+  };
 
-  const proceduralTreesFallback = (
+  const proceduralTreesFallback = perf.spec.assetDetailLevel !== 'full' ? treePlaceholder() : (
     <>
       {trees
         .filter((tree) => tree.species === 0)
@@ -1425,7 +1404,7 @@ export const LivingStationsAndTrains: React.FC<{
               {/* Generous click hitbox covering station building and platform */}
               <mesh position={[0, 0.85, -2.0]}>
                 <boxGeometry args={[9.2, 1.7, 3.0]} />
-                <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+                <meshBasicMaterial visible={false} />
               </mesh>
             </group>
               );
@@ -1482,7 +1461,7 @@ export const LivingStationsAndTrains: React.FC<{
                   }}
                 >
                   <boxGeometry args={[0.85, 0.78, carIdx === 0 ? 2.75 : 2.35]} />
-                  <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+                  <meshBasicMaterial visible={false} />
                 </mesh>
               )}
             </group>
@@ -1538,7 +1517,7 @@ export const LivingStationsAndTrains: React.FC<{
                   }}
                 >
                   <boxGeometry args={[0.85, 0.78, 1.85]} />
-                  <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+                  <meshBasicMaterial visible={false} />
                 </mesh>
               )}
             </group>
@@ -2546,7 +2525,7 @@ export const WalkingCitizens: React.FC<{
               }}
             >
               <cylinderGeometry args={[0.26, 0.26, 0.85, 8]} />
-              <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+              <meshBasicMaterial visible={false} />
             </mesh>
           )}
           </group>
@@ -2674,7 +2653,7 @@ const SinglePlazaStore3D: React.FC<{
         }}
       >
         <boxGeometry args={[slot.variant === 'shop-02' ? 2.4 : 1.85, 1.6, slot.variant === 'shop-02' ? 2.6 : 1.65]} />
-        <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+        <meshBasicMaterial visible={false} />
       </mesh>
     </group>
   );
@@ -3144,7 +3123,7 @@ export const BicycleRiders: React.FC<{
               }}
             >
               <cylinderGeometry args={[0.32, 0.32, 0.9, 8]} />
-              <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+              <meshBasicMaterial visible={false} />
             </mesh>
           )}
         </group>

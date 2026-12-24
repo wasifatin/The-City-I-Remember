@@ -72,9 +72,9 @@ function initialTierState(): QualityTierState {
   let tier: QualityTier;
   let profile: PerformanceProfileId = perf.detectedProfile;
 
-  if (saved === 'realistic' && detectCapability() && perf.detectedProfile !== 'fallback') {
+  if (saved === 'realistic') {
     tier = 'realistic';
-    profile = 'high';
+    profile = perf.detectedProfile;
     performanceProfile.setProfile('high', { autoDowngraded: false });
   } else if (saved === 'standard') {
     tier = 'standard';
@@ -123,7 +123,7 @@ export const qualityTier = {
     }
     const detected = performanceProfile.get().detectedProfile;
     const nextProfile: PerformanceProfileId =
-      tier === 'realistic' ? 'high' : detected === 'high' ? 'balanced' : detected;
+      tier === 'realistic' ? detected : detected === 'high' ? 'balanced' : detected;
     performanceProfile.setProfile(nextProfile, { autoDowngraded: false });
     commit({
       ...state,
@@ -139,8 +139,8 @@ export const qualityTier = {
       persist: true,
       noticeText:
         next === 'realistic'
-          ? 'Realistic mode on — real assets load automatically when available.'
-          : 'Standard mode on — lightweight procedural city active.',
+          ? 'Realistic mode on. Lighting adapts to this device.'
+          : 'Normal mode on. Motion is prioritized.',
     });
   },
   downgrade(reason = 'Switched to Standard graphics to keep frame rate smooth.') {

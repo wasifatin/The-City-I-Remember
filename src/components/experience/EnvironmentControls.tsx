@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Box,
   Compass,
   Footprints,
   Lightbulb,
@@ -11,7 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { useCity } from '@/context/CityContext';
-import { qualityTier, useQualityTier } from '@/lib/qualityTier';
+import { GraphicsMode } from './GraphicsMode';
 import { walkMode, useWalkMode } from '@/lib/walkMode';
 import { futureFx, useFutureFx } from '@/lib/futureFx';
 
@@ -38,7 +37,7 @@ export const EnvironmentControls: React.FC = () => {
     user,
   } = useCity();
 
-  const { tier } = useQualityTier();
+
   const { active: walking } = useWalkMode();
   const { neon } = useFutureFx();
   const [openPanel, setOpenPanel] = useState<ActivePanel>(null);
@@ -134,17 +133,10 @@ export const EnvironmentControls: React.FC = () => {
           </div>
 
           <div className="mt-3 space-y-2">
-            <button
-              type="button"
-              onClick={() => qualityTier.toggle()}
-              className="flex w-full items-center justify-between rounded-xl border border-gold/15 px-3 py-2 text-xs text-cream transition hover:border-gold/45"
-            >
-              <span className="flex items-center gap-2">
-                <Box className="h-3.5 w-3.5 text-gold" />
-                Graphics Tier
-              </span>
-              <span className="font-ui-label text-[11px] capitalize text-gold">{tier}</span>
-            </button>
+            <GraphicsMode />
+            <p className="text-center text-xs text-muted-blue">
+              Normal prioritizes smooth motion. Realistic adds richer lighting and effects.
+            </p>
 
             <button
               type="button"

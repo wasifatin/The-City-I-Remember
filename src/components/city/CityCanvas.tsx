@@ -1,3 +1,4 @@
+import { OverviewGeometry } from './gltfLoader';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { MapControls } from '@react-three/drei';
@@ -524,6 +525,38 @@ const CameraRig: React.FC<CameraRigProps> = ({
   );
 };
 
+function CameraDetail({ enabled, children }: React.PropsWithChildren<{ enabled: boolean }>) {
+  const [near, setNear] = useState(false);
+  useFrame(({ camera }) => {
+    if (!enabled) return;
+    // Hysteresis avoids swapping meshes repeatedly around the zoom boundary.
+    if (!near && camera.zoom > 36) setNear(true);
+    else if (near && camera.zoom < 28) setNear(false);
+  });
+  return <OverviewGeometry.Provider value={enabled && !near}>{children}</OverviewGeometry.Provider>;
+}
+
+// Demand mode still renders immediately on input. Pace ambient animation
+// independently so idle maps don't compete with controls on mobile GPUs.
+function PacedFrames({ fps }: { fps: number }) {
+  const invalidate = useThree(state => state.invalidate);
+  useEffect(() => {
+    const interval = 1000 / fps;
+    let next = performance.now();
+    let frame: number;
+    const tick = (now: number) => {
+      if (now + 0.5 >= next) {
+        invalidate();
+        next = Math.max(next + interval, now + interval * 0.5);
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [fps, invalidate]);
+  return null;
+}
+
 export const CityCanvas: React.FC = () => {
   const {
     route,
@@ -642,14 +675,15 @@ export const CityCanvas: React.FC = () => {
     }
     if (tabHidden || listViewOpen || authModalOpen || route !== '/' || ambientStage >= 3) return;
     // Wait for sustained frame headroom before adding another batch of scenery.
-    let previous = performance.now();
+    const started = performance.now();
+    let previous = started;
     let stableMs = 0;
     let rafId = 0;
     const tick = (now: number) => {
       const elapsed = now - previous;
       previous = now;
       stableMs = elapsed <= 55 ? stableMs + elapsed : 0;
-      if (stableMs >= [250, 500, 800][ambientStage]) {
+      if (stableMs >= [250, 500, 800][ambientStage] || now - started > 3500) {
         setAmbientStage(ambientStage + 1);
         return;
       }
@@ -677,11 +711,9 @@ export const CityCanvas: React.FC = () => {
   const perf = usePerformanceProfile();
   const envState = useEnvironmentStore();
   const isRealistic = qualityTierValue === 'realistic';
-  // On devices that still stall at minimum resolution, draw the overview
-  // on input and scene changes. Keep continuous frames for real-time actions.
-  const onDemand = perf.activeProfile === 'fallback' && autoLowFpsDisabled &&
-    perf.currentDpr < 0.6 && !walkActive && !treeWalking && !risingBuilding &&
-    !isDraggingWorldItem && !customizeMode;
+  const paused = tabHidden || listViewOpen || authModalOpen || route !== '/';
+  const paced = perf.activeProfile === 'fallback' && !walkActive && !treeWalking &&
+    !risingBuilding && !isDraggingWorldItem && !customizeMode;
   const highFxEnabled = perf.spec.postProcessing && !autoLowFpsDisabled;
   const shadowEnabled = perf.spec.shadows;
   const fixedShadowMapSize = perf.spec.shadowMapSize;
@@ -781,7 +813,7 @@ export const CityCanvas: React.FC = () => {
       <Canvas
         orthographic
         shadows={shadowEnabled ? { type: THREE.PCFShadowMap } : false}
-        frameloop={onDemand || tabHidden || listViewOpen || authModalOpen || route !== '/' ? 'demand' : 'always'}
+        frameloop={paused || paced ? 'demand' : 'always'}
         dpr={perf.currentDpr}
         gl={{
           powerPreference: 'high-performance',
@@ -816,10 +848,12 @@ export const CityCanvas: React.FC = () => {
           }
         }}
       >
+        {paced && !paused && <PacedFrames fps={perf.spec.targetFps} />}
         <AdaptivePerformanceGovernor
           active={!tabHidden && !listViewOpen && !authModalOpen && route === '/'}
           onFallbackLowFps={reportLowFpsFallback}
         />
+        <CameraDetail enabled={!walkActive && !treeWalking && !(isRealistic && perf.detectedProfile === 'high')}>
         <MapDropProjector projectorRef={projectDropPointRef} />
         <ProceduralEnvironment
           isLight={themeMode === 'light'}
@@ -853,7 +887,7 @@ export const CityCanvas: React.FC = () => {
             enteredCity={enteredCity}
             isDrifting={createWizardOpen}
             dragLocked={isDraggingWorldItem}
-            reducedMotion={reducedMotion || onDemand}
+            reducedMotion={reducedMotion}
             resetTarget={resetTarget}
             resetZoom={resetZoom}
           />
@@ -1042,7 +1076,7 @@ export const CityCanvas: React.FC = () => {
             sceneTransforms={sceneTransforms}
           />
         ) : null}
-        {!user && hdrReady && !autoLowFpsDisabled && <AnimalLife buildings={buildings} reducedMotion={reducedMotion} />}
+        {!user && hdrReady && <AnimalLife buildings={buildings} reducedMotion={reducedMotion} />}
 
         {neonFx && (
           <>
@@ -1072,6 +1106,7 @@ export const CityCanvas: React.FC = () => {
             )}
           </>
         )}
+        </CameraDetail>
       </Canvas>
 
       {risingBuilding && (

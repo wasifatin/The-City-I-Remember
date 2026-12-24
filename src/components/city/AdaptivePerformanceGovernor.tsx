@@ -264,7 +264,7 @@ export const AdaptivePerformanceGovernor: React.FC<AdaptivePerformanceGovernorPr
     if (stalledFrames.current >= 8) {
       stalledFrames.current = 0;
       if (state.activeProfile !== 'fallback') {
-        qualityTier.downgrade();
+        performanceProfile.stepDown();
         engine.reset(nowMs, performanceProfile.get().spec.targetFps);
       } else {
         performanceProfile.setDynamicDpr(state.spec.minDpr);
@@ -295,22 +295,14 @@ export const AdaptivePerformanceGovernor: React.FC<AdaptivePerformanceGovernorPr
         setDpr(decision.nextDpr);
       }
     } else if (decision.action === 'profile-down') {
-      if (state.activeProfile === 'high') {
-        qualityTier.downgrade('Switched to Balanced graphics to keep frame rate smooth.');
-      } else {
-        const next = performanceProfile.stepDown();
-        if (next === 'fallback') {
-          onFallbackLowFps?.();
-        }
-      }
+      // Adjust GPU cost independently of the user's choice of scene assets.
+      if (performanceProfile.stepDown() === 'fallback') onFallbackLowFps?.();
       const nextSpec = performanceProfile.get().spec;
       setDpr(performanceProfile.get().currentDpr);
       engine.reset(nowMs, nextSpec.targetFps);
     } else if (decision.action === 'profile-up') {
-      const next = performanceProfile.stepUp();
-      if (next === 'high') {
-        qualityTier.setTier('realistic', { persist: false });
-      }
+      if (state.activeProfile === 'balanced' && !qualityTier.isRealistic()) return;
+      performanceProfile.stepUp();
       const nextSpec = performanceProfile.get().spec;
       setDpr(performanceProfile.get().currentDpr);
       engine.reset(nowMs, nextSpec.targetFps);

@@ -607,7 +607,7 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
             </mesh>
             <mesh position={[0, 0.16, 0]}>
               <boxGeometry args={[1.35, 0.42, 1.85]} />
-              <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+              <meshBasicMaterial visible={false} />
             </mesh>
           </group>
           );
@@ -700,7 +700,7 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
                 )}
                 <mesh position={[0, 0.9, 0]}>
                   <cylinderGeometry args={[1.55, 1.55, 1.9, 10]} />
-                  <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+                  <meshBasicMaterial visible={false} />
                 </mesh>
               </>
             ) : (
@@ -1171,12 +1171,12 @@ export const DistrictIslands: React.FC<DistrictIslandsProps> = ({
             onSelectMemory={onSelectMemory}
           />
 
-          {perf.spec.assetDetailLevel === 'full' && <BicycleRiders
+          <BicycleRiders
             buildings={buildings}
             customBridges={customBridges}
             reducedMotion={reducedMotion}
             onSelectMemory={onSelectMemory}
-          />}
+          />
         </>
       )}
     </group>
